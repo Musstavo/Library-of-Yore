@@ -10,6 +10,17 @@ const dot            = $("connection-dot");
 const viewOffline    = $("view-offline");
 const viewIdle       = $("view-idle");
 const viewReading    = $("view-reading");
+const viewSeries     = $("view-series");
+const versionBanner  = $("version-banner");
+const btnAdd         = $("btn-add");
+const addState       = $("add-state");
+const btnAddSeries   = $("btn-add-series");
+const addSeriesState = $("add-series-state");
+
+// The tab the popup was opened on, and what its page is (filled in by init)
+let activeTab = null;
+let pageSeries = null;
+let shownState = {};      // the state the popup is showing, used by its buttons
 
 const readingTitle   = $("reading-title");
 const readingChapter = $("reading-chapter");
@@ -36,9 +47,45 @@ function showView(name) {
   viewOffline.classList.add("hidden");
   viewIdle.classList.add("hidden");
   viewReading.classList.add("hidden");
+  viewSeries.classList.add("hidden");
   if (name === "offline")  viewOffline.classList.remove("hidden");
   if (name === "idle")     viewIdle.classList.remove("hidden");
   if (name === "reading")  viewReading.classList.remove("hidden");
+  if (name === "series")   viewSeries.classList.remove("hidden");
+}
+
+async function currentTab() {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    return tab || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function askPage(tab) {
+  if (!tab) return null;
+  try {
+    return await chrome.tabs.sendMessage(tab.id, { type: "PING_CONTENT" });
+  } catch (_) {
+    return null;   // not a supported page, or the extension was reloaded since it opened
+  }
+}
+
+// The extension and the app are released together; different versions can
+// disagree about what a page means, so say so (2.4.0).
+function showVersionCheck(state) {
+  const mine = chrome.runtime.getManifest().version;
+  const app = state.appVersion;
+  if (state.appOnline && app && app !== mine) {
+    versionBanner.textContent =
+      `This extension is version ${mine} but Library of Yore is ${app}. ` +
+      "Download the matching extension from the same release on GitHub, then reload it at " +
+      "chrome://extensions so they match.";
+    versionBanner.classList.remove("hidden");
+  } else {
+    versionBanner.classList.add("hidden");
+  }
 }
 
 function send(msg) {
@@ -87,6 +134,7 @@ async function showIdleDebug() {
 // Render
 
 function render(state) {
+  shownState = state || {};
   if (!state.appOnline) {
     setDot("offline");
     showView("offline");
@@ -96,6 +144,10 @@ function render(state) {
   setDot("online");
 
   if (!state.reading) {
+    if (pageSeries) {
+      renderSeries(pageSeries);
+      return;
+    }
     showView("idle");
     showIdleDebug();
     return;
@@ -149,16 +201,146 @@ function render(state) {
     libFound.classList.add("hidden");
     libNotFound.classList.remove("hidden");
     libraryCard.style.borderLeftColor = "#333";
+    resetAddButton(btnAdd, addState);
   }
 }
+
+// Series pages
+
+async function renderSeries(series) {
+  showView("series");
+  $("series-title").textContent = series.novelTitle || "Unknown series";
+  try {
+    $("series-site").textContent = new URL(series.sourceUrl).hostname.replace(/^www\./, "");
+  } catch (_) {
+    $("series-site").textContent = "";
+  }
+  const found = await send({ type: "FIND_NOVEL", url: series.sourceUrl, title: series.novelTitle,
+                             contentType: series.contentType });
+  // A title-only match on a series page could be another site's copy; show it, but still offer Add
+  if (found && found.found && found.match === "url") {
+    $("series-found").classList.remove("hidden");
+    $("series-not-found").classList.add("hidden");
+    $("series-lib-title").textContent = found.novel.title;
+    const storedCh = found.novel.current_chapter;
+    $("series-lib-chapter").textContent =
+      storedCh === null || storedCh === undefined ? "Not started" : `Ch ${storedCh}`;
+  } else {
+    $("series-found").classList.add("hidden");
+    $("series-not-found").classList.remove("hidden");
+    resetAddButton(btnAddSeries, addSeriesState);
+  }
+}
+
+// Add to Library (2.4.0)
+
+function resetAddButton(button, stateEl) {
+  button.disabled = false;
+  button.textContent = "Add to Library";
+  button.dataset.force = "";
+  stateEl.textContent = "";
+  stateEl.className = "sync-state";
+}
+
+async function addToLibrary(button, stateEl, page) {
+  button.disabled = true;
+  button.textContent = "Adding…";
+  stateEl.className = "sync-state";
+  stateEl.textContent = "";
+  const reply = await send({
+    type: "ADD_NOVEL",
+    tabId: activeTab ? activeTab.id : undefined,
+    url: page.url,
+    title: page.title,
+    chapter: page.chapter,
+    ambiguous: !!page.ambiguous,
+    contentType: page.contentType,
+    force: button.dataset.force === "1",
+  });
+  if (reply && reply.ok) {
+    stateEl.className = "sync-state sync-state--success";
+    stateEl.textContent = "Added. The app is fetching its cover and chapters now.";
+    button.textContent = "Added";
+    return;
+  }
+  if (reply && reply.status === 409 && reply.duplicate === "title") {
+    // Same title already saved, probably from another site: one more click adds it anyway
+    stateEl.className = "sync-state sync-state--already";
+    stateEl.textContent = `"${reply.novel.title}" is already in your library from another site.`;
+    button.dataset.force = "1";
+    button.textContent = "Add anyway";
+    button.disabled = false;
+    return;
+  }
+  if (reply && reply.status === 409) {
+    stateEl.className = "sync-state sync-state--already";
+    stateEl.textContent = `Already in your library as "${reply.novel.title}".`;
+    button.textContent = "Already added";
+    return;
+  }
+  stateEl.className = "sync-state sync-state--error";
+  if (reply && reply.status === 404) {
+    // The running app has no /add: it's a version from before 2.4.0
+    stateEl.textContent = "The Library of Yore app that's running is too old for this. Quit it from the " +
+      "system tray (right-click its icon, Quit) and start version " +
+      chrome.runtime.getManifest().version + ".";
+    button.textContent = "Add to Library";
+    button.disabled = false;
+    return;
+  }
+  stateEl.textContent = (reply && reply.error) || "Couldn't add it. Is Library of Yore running?";
+  button.textContent = "Retry";
+  button.disabled = false;
+}
+
+btnAdd.addEventListener("click", async () => {
+  const state = shownState;
+  if (!state || !state.reading) return;
+  await addToLibrary(btnAdd, addState, {
+    url: state.reading.url || state.reading.sourceUrl,
+    title: state.reading.novelTitle,
+    chapter: state.reading.chapter,
+    ambiguous: state.reading.ambiguous,
+    contentType: state.reading.contentType,
+  });
+});
+
+btnAddSeries.addEventListener("click", async () => {
+  if (!pageSeries) return;
+  await addToLibrary(btnAddSeries, addSeriesState, {
+    url: pageSeries.sourceUrl,
+    title: pageSeries.novelTitle,
+    chapter: null,
+    contentType: pageSeries.contentType,
+  });
+});
 
 // Init
 
 async function init() {
   setDot("connecting");
 
-  const state = await send({ type: "GET_STATE" });
-  render(state || {});
+  activeTab = await currentTab();
+  const page = await askPage(activeTab);
+  pageSeries = page && !page.info && page.series ? page.series : null;
+  const state = (await send({ type: "GET_STATE", tabId: activeTab ? activeTab.id : undefined })) || {};
+  if (page) {
+    // What the page says now wins over what the tab reported earlier: the tab
+    // may have moved to another chapter, a series page or the home page
+    state.reading = page.info
+      ? { ...page.info, url: page.url, hostname: new URL(page.url).hostname.replace(/^www\./, "") }
+      : null;
+  }
+  if (state.reading && state.appOnline) {
+    // Look the entry up now: it may have been added, edited or deleted in the
+    // app since the tab last reported
+    const found = await send({ type: "FIND_NOVEL", url: state.reading.url || state.reading.sourceUrl,
+                               title: state.reading.novelTitle, contentType: state.reading.contentType });
+    state.libraryNovel = found && found.found ? found.novel : null;
+    state.libraryMatch = found && found.found ? found.match : null;
+  }
+  showVersionCheck(state);
+  render(state);
 
   // Load settings
   const settings = await send({ type: "GET_SETTINGS" });
@@ -170,7 +352,7 @@ async function init() {
 // Sync button
 
 btnSync.addEventListener("click", async () => {
-  const state = await send({ type: "GET_STATE" });
+  const state = shownState;
   if (!state?.reading || !state?.libraryNovel) return;
 
   btnSync.disabled    = true;
@@ -182,6 +364,7 @@ btnSync.addEventListener("click", async () => {
     novelId:   state.libraryNovel.id,
     chapter:   String(state.reading.chapter),
     ambiguous: !!state.reading.ambiguous,
+    tabId:     activeTab ? activeTab.id : undefined,
   });
 
   if (result?.ok) {
@@ -217,8 +400,7 @@ btnSaveSettings.addEventListener("click", async () => {
   settingsPanel.classList.add("hidden");
 
   // Refresh display (auto-sync may have changed behaviour)
-  const state = await send({ type: "GET_STATE" });
-  render(state || {});
+  await init();
 });
 
 // Boot

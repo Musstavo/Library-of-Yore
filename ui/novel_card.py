@@ -214,7 +214,14 @@ class NovelCard(QFrame):
             tip += f"\n{p.total} chapters listed on the site"
         self.setToolTip(tip)
         self.progress.setToolTip(state)
-        self.plus_btn.setToolTip(f"Mark chapter {p.next_chapter} as read")
+        # Nothing newer to mark when you're level with the site's latest
+        # chapter (2.4.0: before, +1 moved you past it, and reading the real
+        # chapter later then counted as "not newer"). Edit still sets any value.
+        at_latest = p.up_to_date and n.latest_chapter is not None
+        self.plus_btn.setEnabled(not at_latest)
+        self.plus_btn.setToolTip(
+            f"Up to date with the latest chapter ({n.latest_chapter})" if at_latest
+            else f"Mark chapter {p.next_chapter} as read")
         color = theme.SUCCESS if p.up_to_date else theme.TEXT_SECONDARY
         self.chapter_label.setStyleSheet(f"color: {color}; font-size: 11px; font-weight: 600; background: transparent;")
 
@@ -264,10 +271,15 @@ class NovelCard(QFrame):
                 font-size: 11px;
                 font-weight: 600;
             }}
-            QPushButton:hover {{
+            QPushButton:hover:!disabled {{
                 background-color: {theme.rgba(theme.ACCENT, "22")};
                 border-color: {theme.ACCENT};
                 color: {theme.ACCENT};
+            }}
+            QPushButton:disabled {{
+                background-color: {theme.BG_SURFACE};
+                color: {theme.TEXT_MUTED};
+                border-color: {theme.BORDER};
             }}
         """)
 

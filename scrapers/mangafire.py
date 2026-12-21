@@ -494,6 +494,11 @@ class MangaFireScraper(BaseScraper):
         parsed = canonical_url(url)
         return parsed[2] if parsed else (url or "").strip()
 
+    def find_series_url(self, title: str):
+        """Look up a series by its title (library imports, 2.4.0); see the
+        module-level find_series_url."""
+        return find_series_url(title)
+
     def scrape(self, url: str) -> ScraperResult:
         result = ScraperResult(source_name=self.SOURCE_NAME, content_type="manga")
         parsed = canonical_url(url)
@@ -521,3 +526,78 @@ class MangaFireScraper(BaseScraper):
         """The series page with its chapter list rendered (see module notes).
         Shared with tools/capture_mangafire.py so it exercises the same path."""
         return fetch_html(page_url, ready=chapters_rendered(sid))
+
+
+# Finding a series from its title (2.4.0, for library imports)
+#
+# MangaFire's library exports (CSV, MyAnimeList-style XML, TXT) list titles
+# and MyAnimeList/AniList/MangaUpdates links, but no MangaFire link. The
+# site's search page, /browse?keyword=...&sort=relevance:desc, lists results
+# as links to /title/{id}-{slug} whose card shows the title, the type and the
+# latest chapter ("Ch.129.5"). A result is used only if its title matches
+# exactly (ignoring case and punctuation). The results are filled in by
+# JavaScript, so the page is loaded in the browser until a result appears.
+
+SEARCH_URL = BASE_URL + "/browse?keyword={query}&sort=relevance:desc"
+_RESULT_HREF_RE = re.compile(r"^(?:https?://(?:www\.)?mangafire\.to)?/title/([a-z0-9]{2,8}-[^/?#]+)/?$",
+                             re.IGNORECASE)
+_CARD_CHAPTER_RE = re.compile(r"^Ch\.?\s*(\d+(?:\.\d+)?)$", re.IGNORECASE)
+
+
+def search_results_rendered(html: str) -> bool:
+    """A `ready` check: the search page shows at least one result (or says none)."""
+    return bool(re.search(r'href="(?:https?://(?:www\.)?mangafire\.to)?/title/[a-z0-9]{2,8}-', html or "",
+                          re.IGNORECASE)) or "No results" in (html or "")
+
+
+def parse_search_results(html: str) -> List[dict]:
+    """[{url, title, cover_url, latest_chapter}] in page order."""
+    soup = BeautifulSoup(html or "", "html.parser")
+    out, seen = [], set()
+    for a in soup.find_all("a", href=True):
+        m = _RESULT_HREF_RE.match(a["href"].strip())
+        if not m:
+            continue
+        url = f"{BASE_URL}/title/{m.group(1).lower()}"
+        strings = [t for t in a.stripped_strings]
+        img = a.find("img")
+        title = a.get("title") or (strings[0] if strings else "") or (img.get("alt", "") if img else "")
+        if not title or url in seen:
+            continue
+        seen.add(url)
+        latest = next((chapters.parse_chapter(mm.group(1)) for mm in
+                       (_CARD_CHAPTER_RE.match(t) for t in strings) if mm), None)
+        cover = ""
+        if img is not None:
+            cover = urljoin(BASE_URL, img.get("data-src") or img.get("src") or "")
+        out.append({"url": url, "title": title.strip(), "cover_url": cover, "latest_chapter": latest,
+                    "names": [n for n in (a.get("title"), strings[0] if strings else "",
+                                          img.get("alt") if img else "") if n]})
+    return out
+
+
+def find_series_url(title: str, fetch=None):
+    """(series page URL, ScraperResult with what the search card shows) for a
+    title, or (None, None). The result carries the title, cover and latest
+    chapter, so the series page itself needn't be loaded now; the next
+    refresh fills in the rest."""
+    from urllib.parse import quote
+    from utils.importing import titles_match
+
+    def has_match(html: str) -> bool:
+        # Wait for the result we want, not just any series link (a menu or a
+        # list of popular titles can render before the search results do).
+        # When it never appears, the browser still hands back what rendered.
+        return any(titles_match(n, title) for item in parse_search_results(html) for n in item["names"])
+
+    fetch = fetch or (lambda url: fetch_html(url, ready=has_match))
+    html = fetch(SEARCH_URL.format(query=quote(title)))
+    for item in parse_search_results(html):
+        if any(titles_match(name, title) for name in item["names"]):
+            result = ScraperResult(source_name="mangafire", content_type="manga", success=True,
+                                   title=item["title"], cover_url=item["cover_url"],
+                                   latest_chapter=item["latest_chapter"])
+            result.raw_data = {"url": item["url"], "from": "search"}
+            return item["url"], result
+    return None, None
+

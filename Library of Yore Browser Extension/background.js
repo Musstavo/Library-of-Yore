@@ -4,7 +4,13 @@
  */
 
 const API = "http://127.0.0.1:7337";
-const STORAGE_KEY = "loy_state";
+// Reading state is kept per browser tab (since 2.4.0): before, one shared
+// state meant the popup showed (and synced) whichever tab reported last, not
+// the tab you were looking at.
+const TABS_KEY = "loy_tabs";
+const TAB_STATE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+const SUPPORTED_HOSTS = ["novelfire.net", "novelphoenix.com", "freewebnovel.com", "wuxiaworld.com", "flamecomics.xyz", "mangafire.to"];
 
 // API helpers
 
@@ -14,37 +20,65 @@ async function apiGet(path) {
   return res.json();
 }
 
-async function apiPost(path, body) {
+async function apiPostRaw(path, body) {
   const res = await fetch(`${API}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`API ${path} -> ${res.status}`);
-  return res.json();
+  let data = null;
+  try { data = await res.json(); } catch { /* empty or non-JSON body */ }
+  return { status: res.status, ok: res.ok, data };
+}
+
+async function apiPost(path, body) {
+  const { status, ok, data } = await apiPostRaw(path, body);
+  if (!ok) throw new Error((data && data.error) || `API ${path} -> ${status}`);
+  return data;
+}
+
+// The app's version, or null when it isn't running
+async function appVersion() {
+  try {
+    const health = await apiGet("/health");
+    return health.version || "";
+  } catch {
+    return null;
+  }
 }
 
 async function isAppRunning() {
-  try {
-    await apiGet("/health");
-    return true;
-  } catch {
-    return false;
-  }
+  return (await appVersion()) !== null;
 }
 
 // State helpers
 
-async function getState() {
-  const data = await chrome.storage.local.get(STORAGE_KEY);
-  return data[STORAGE_KEY] || {};
+async function _allTabs() {
+  const data = await chrome.storage.local.get(TABS_KEY);
+  return data[TABS_KEY] || {};
 }
 
-async function setState(patch) {
-  const current = await getState();
-  const next = { ...current, ...patch };
-  await chrome.storage.local.set({ [STORAGE_KEY]: next });
+async function getState(tabId) {
+  return (await _allTabs())[String(tabId)] || {};
+}
+
+async function setState(tabId, patch) {
+  const all = await _allTabs();
+  const key = String(tabId);
+  const next = { ...(all[key] || {}), ...patch, lastSeen: Date.now() };
+  all[key] = next;
+  // Forget tabs that haven't reported in a day (closed while the browser was off)
+  for (const [k, v] of Object.entries(all)) {
+    if (!v.lastSeen || Date.now() - v.lastSeen > TAB_STATE_MAX_AGE_MS) delete all[k];
+  }
+  await chrome.storage.local.set({ [TABS_KEY]: all });
   return next;
+}
+
+async function clearState(tabId) {
+  const all = await _allTabs();
+  delete all[String(tabId)];
+  await chrome.storage.local.set({ [TABS_KEY]: all });
 }
 
 // Find the library entry for a detected chapter
@@ -82,24 +116,32 @@ function isNewer(a, b) {
 
 // Update badge
 
-async function updateBadge(chapter) {
-  if (chapter) {
-    chrome.action.setBadgeText({ text: String(chapter).slice(0, 4) });
-    chrome.action.setBadgeBackgroundColor({ color: "#d4af37" });
-  } else {
-    chrome.action.setBadgeText({ text: "" });
+// Per-tab badge: Chrome shows each tab's own text and clears it when the tab
+// navigates, so switching tabs needs no clean-up.
+async function updateBadge(tabId, chapter) {
+  const opts = tabId === undefined || tabId === null ? {} : { tabId };
+  try {
+    if (chapter) {
+      await chrome.action.setBadgeText({ ...opts, text: String(chapter).slice(0, 4) });
+      await chrome.action.setBadgeBackgroundColor({ ...opts, color: "#d4af37" });
+    } else {
+      await chrome.action.setBadgeText({ ...opts, text: "" });
+    }
+  } catch {
+    // Tab closed meanwhile
   }
 }
 
 // Message handler
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     switch (msg.type) {
 
       // Content script detected a chapter page
       case "CHAPTER_DETECTED": {
         const info = msg.payload;
+        const tabId = sender.tab ? sender.tab.id : "none";
         const appOnline = await isAppRunning();
         let found = null;
 
@@ -109,15 +151,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         const libraryNovel = found ? found.novel : null;
         const libraryMatch = found ? found.match : null;
 
-        const state = await setState({
+        const state = await setState(tabId, {
           reading: info,
           libraryNovel,
           libraryMatch,
           appOnline,
-          lastSeen: Date.now(),
         });
 
-        await updateBadge(info.chapter);
+        await updateBadge(sender.tab ? sender.tab.id : null, info.chapter);
 
         // Auto-sync only when the novel was matched by its URL. A title-only
         // match could be the wrong entry (e.g. a novel and its manhwa with
@@ -138,7 +179,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             });
             // Refresh library novel data
             const updated = await findNovel(info);
-            await setState({
+            await setState(tabId, {
               libraryNovel: updated ? updated.novel : null,
               libraryMatch: updated ? updated.match : null,
             });
@@ -151,18 +192,48 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         break;
       }
 
-      // Popup requests current state
+      // Popup requests the state of the tab it was opened on
       case "GET_STATE": {
-        const state = await getState();
-        const appOnline = await isAppRunning();
-        await setState({ appOnline });
-        sendResponse({ ...state, appOnline });
+        const state = msg.tabId === undefined ? {} : await getState(msg.tabId);
+        const version = await appVersion();
+        sendResponse({ ...state, appOnline: version !== null, appVersion: version });
+        break;
+      }
+
+      // Popup looks up a series page (not a chapter) in the library
+      case "FIND_NOVEL": {
+        const found = await findNovel({ url: msg.url, novelTitle: msg.title, contentType: msg.contentType });
+        sendResponse(found ? { found: true, ...found } : { found: false });
+        break;
+      }
+
+      // Popup adds the novel on this page to the library (2.4.0)
+      case "ADD_NOVEL": {
+        try {
+          const { status, data } = await apiPostRaw("/add", {
+            url: msg.url,
+            title: msg.title,
+            chapter: msg.chapter === undefined || msg.chapter === null ? null : String(msg.chapter),
+            ambiguous: !!msg.ambiguous,
+            content_type: msg.contentType || "",
+            force: !!msg.force,
+          });
+          if (status === 201 && msg.tabId !== undefined) {
+            const state = await getState(msg.tabId);
+            if (state.reading) {
+              await setState(msg.tabId, { libraryNovel: data.novel, libraryMatch: "url" });
+            }
+          }
+          sendResponse({ ok: status === 201, status, ...(data || {}) });
+        } catch (e) {
+          sendResponse({ ok: false, status: 0, error: e.message });
+        }
         break;
       }
 
       // Popup requests manual sync
       case "SYNC_NOW": {
-        const { novelId, chapter, ambiguous } = msg;
+        const { novelId, chapter, ambiguous, tabId } = msg;
         try {
           const result = await apiPost("/progress", {
             novel_id: novelId,
@@ -170,10 +241,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             ambiguous: !!ambiguous,
           });
           // Refresh the stored library novel
-          const state = await getState();
+          const state = await getState(tabId);
           if (state.reading) {
             const updated = await findNovel(state.reading);
-            await setState({
+            await setState(tabId, {
               libraryNovel: updated ? updated.novel : null,
               libraryMatch: updated ? updated.match : null,
             });
@@ -227,17 +298,20 @@ async function getSettings() {
   };
 }
 
-// Tab change: clear badge when leaving a novel site
+// A closed tab's reading state is no longer needed
+chrome.tabs.onRemoved.addListener((tabId) => {
+  clearState(tabId).catch(() => {});
+});
 
-chrome.tabs.onActivated.addListener(async ({ tabId }) => {
+// A tab that leaves the supported sites forgets what it was reading
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (!changeInfo.url) return;
   try {
-    const tab = await chrome.tabs.get(tabId);
-    const novelHosts = ["novelfire.net", "novelphoenix.com", "freewebnovel.com", "wuxiaworld.com", "flamecomics.xyz", "mangafire.to"];
-    const isNovelSite = novelHosts.some((h) => tab.url?.includes(h));
-    if (!isNovelSite) {
-      await updateBadge(null);
+    const host = new URL(changeInfo.url).hostname.replace(/^www\./, "");
+    if (!SUPPORTED_HOSTS.some((h) => host === h || host.endsWith("." + h))) {
+      clearState(tabId).catch(() => {});
     }
   } catch {
-    // Tab may not be accessible
+    // not a normal URL
   }
 });

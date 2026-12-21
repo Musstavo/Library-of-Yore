@@ -151,7 +151,11 @@ def test_wuxiaworld_uneven_books_use_simple_mode_with_advance_chapters(monkeypat
 
 def test_wuxiaworld_book_chapter_numbering(monkeypatch):
     r = _wx(monkeypatch, "coiling-dragon")
-    assert r.latest_chapter == "21.044" and r.chapter_list == []
+    # Since 2.4.0 the book groups become a real list: book 1 has 23
+    # chapters (1.001-1.023), book 21 has 44 (21.001-21.044).
+    assert r.latest_chapter == "21.044"
+    assert len(r.chapter_list) == 23 + 44
+    assert r.chapter_list[0] == "1.001" and r.chapter_list[-1] == "21.044"
     assert C.is_newer("21.044", "21.043") and not C.is_newer("20.099", "21.001")
 
 

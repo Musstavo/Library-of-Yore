@@ -6,7 +6,7 @@ from PyQt6.QtWidgets import (
     QLineEdit, QPushButton, QComboBox, QListWidget, QListWidgetItem,
     QScrollArea, QGridLayout, QFrame, QMessageBox, QFileDialog,
     QStatusBar, QMenuBar, QMenu, QCheckBox, QGroupBox, QSplitter,
-    QSystemTrayIcon, QApplication
+    QSystemTrayIcon, QApplication, QProgressDialog
 )
 from PyQt6.QtCore import Qt, QThread, pyqtSignal, QTimer
 from PyQt6.QtGui import QAction, QFont, QIcon, QKeySequence
@@ -16,17 +16,25 @@ import api_server
 import startup
 from ui.setup_wizard import ImportWizard
 from ui.add_novel_dialog import AddNovelDialog
+from ui.import_dialog import ImportPreviewDialog, EnrichWorker
 from ui.novel_card import NovelCard
 from ui import theme
-from config import STATUSES, EXPORTS_DIR, load_config, save_config, get_asset_path
+from config import STATUSES, EXPORTS_DIR, APP_VERSION, load_config, save_config, get_asset_path
 from utils.helpers import bytes_to_pixmap
+from utils import exporting, importing, updates
 
-import openpyxl
-from openpyxl.styles import Font, PatternFill, Alignment
+# Re-check every supported site this often while the app runs (it can sit in
+# the tray for days), and retry soon after a refresh that reached no site at
+# all (e.g. at Windows sign-in, before the network is up). Since 2.4.0.
+SITE_REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000
+REFRESH_RETRY_MS = 10 * 60 * 1000
+REFRESH_MAX_RETRIES = 3
+UPDATE_CHECK_FIRST_DELAY_MS = 30 * 1000
 
 
 class ExportWorker(QThread):
-    """Background export to Excel."""
+    """Background export: Excel, CSV, JSON or XML by the file's extension
+    (see utils/exporting.py)."""
     finished = pyqtSignal(str)
     error = pyqtSignal(str)
 
@@ -37,46 +45,22 @@ class ExportWorker(QThread):
 
     def run(self):
         try:
-            data = self.repo.export_to_list()
-            if not data:
-                self.error.emit("No novels to export.")
-                return
-
-            wb = openpyxl.Workbook()
-            ws = wb.active
-            ws.title = "Novel Library"
-
-            # Header
-            headers = list(data[0].keys())
-            ws.append(headers)
-            header_fill = PatternFill(start_color="4caf50", end_color="4caf50", fill_type="solid")
-            header_font = Font(bold=True, color="FFFFFF")
-            for col in range(1, len(headers) + 1):
-                cell = ws.cell(row=1, column=col)
-                cell.fill = header_fill
-                cell.font = header_font
-                cell.alignment = Alignment(horizontal="center")
-
-            # Data rows
-            for row in data:
-                ws.append(list(row.values()))
-
-            # Auto-width
-            for col in ws.columns:
-                max_length = 0
-                column = col[0].column_letter
-                for cell in col:
-                    try:
-                        max_length = max(max_length, len(str(cell.value)))
-                    except Exception:
-                        pass
-                adjusted_width = min(max_length + 2, 50)
-                ws.column_dimensions[column].width = adjusted_width
-
-            wb.save(self.filepath)
+            exporting.export_library(self.repo, self.filepath)
             self.finished.emit(self.filepath)
         except Exception as e:
             self.error.emit(str(e))
+
+
+class UpdateWorker(QThread):
+    """Asks GitHub for the latest release off the UI thread."""
+    done = pyqtSignal(object)      # updates.Release
+    failed = pyqtSignal(str)
+
+    def run(self):
+        try:
+            self.done.emit(updates.fetch_latest_release())
+        except Exception as e:
+            self.failed.emit(str(e))
 
 
 class NovelRefreshWorker(QThread):
@@ -98,9 +82,17 @@ class NovelRefreshWorker(QThread):
         self.novels = novels  # list of Novel objects with a novelfire source_url
 
     def run(self):
+        from scrapers.base import browser_session
+        with browser_session():      # one headless browser for the whole run (2.4.0)
+            updated = self._run()
+        self.finished.emit(updated)
+
+    def _run(self) -> int:
         from scrapers import get_scraper_for_url
         updated = 0
         for i, novel in enumerate(self.novels):
+            if self.isInterruptionRequested():      # the app is quitting
+                break
             if not novel.source_url:
                 continue
             if i > 0:
@@ -115,7 +107,7 @@ class NovelRefreshWorker(QThread):
                     updated += 1
             except Exception:
                 pass  # Non-fatal — skip silently and move to next novel
-        self.finished.emit(updated)
+        return updated
 
 
 class MainWindow(QMainWindow):
@@ -124,6 +116,8 @@ class MainWindow(QMainWindow):
     # Emitted from the API-server thread via api_server.set_progress_callback;
     # Qt routes it safely to the main thread.
     chapter_updated = pyqtSignal(str, str)  # novel_id, chapter (e.g. "12" or "2.5")
+    # Emitted from the API-server thread when the extension adds a novel (2.4.0)
+    novel_added = pyqtSignal(str)
 
     def __init__(self, start_minimized: bool = False):
         super().__init__()
@@ -158,13 +152,32 @@ class MainWindow(QMainWindow):
         # Startup auto-refresh results waiting to be saved: novel_id -> ScraperResult.
         # Saved together (one file write) when the refresh finishes.
         self._pending_refresh = {}
+        self._refresh_retries = 0
+        # Entries waiting for their link/details/cover (imports and novels
+        # added from the extension), worked through by one EnrichWorker.
+        self._enrich_queue = []          # list of (novels, full_scrape_ids or None, show_progress)
+        self.enrich_worker = None
+        self._enrich_progress = None
+        self._enrich_report = None
+        self.update_worker = None
+        self._update_check_manual = False
+        self._pending_release = None     # release found while the window was hidden
 
         self._check_db_connection()
         self._build_ui()
         self._apply_theme()
         self._setup_tray()
         self._refresh_library()
-        self._start_novelfire_refresh()   # auto-fetch latest chapters/status on open
+        self._start_site_refresh()   # auto-fetch latest chapters/status on open
+        self._site_refresh_timer = QTimer(self)
+        self._site_refresh_timer.setInterval(SITE_REFRESH_INTERVAL_MS)
+        self._site_refresh_timer.timeout.connect(self._start_site_refresh)
+        self._site_refresh_timer.start()
+        self._update_timer = QTimer(self)
+        self._update_timer.setInterval(SITE_REFRESH_INTERVAL_MS)
+        self._update_timer.timeout.connect(self._maybe_check_updates)
+        self._update_timer.start()
+        QTimer.singleShot(UPDATE_CHECK_FIRST_DELAY_MS, self._maybe_check_updates)
         # Ask after the window is up, so the question has a parent and the
         # user sees the app before a dialog appears. Skipped at Windows login.
         QTimer.singleShot(0, self._maybe_ask_startup)
@@ -220,6 +233,8 @@ class MainWindow(QMainWindow):
         api_server.set_progress_callback(
             lambda novel_id, chapter, latest=None: self.chapter_updated.emit(novel_id, str(chapter))
         )
+        self.novel_added.connect(self._on_extension_novel_added)
+        api_server.set_added_callback(lambda novel_id: self.novel_added.emit(novel_id))
 
     def _import_legacy_library(self):
         """Manual counterpart to the automatic first-run check — lets someone
@@ -243,7 +258,9 @@ class MainWindow(QMainWindow):
         file_menu = menubar.addMenu("File")
         add_action = file_menu.addAction("Add Novel", self._add_novel)
         add_action.setShortcut(QKeySequence("Ctrl+N"))
-        export_action = file_menu.addAction("Export to Excel", self._export_excel)
+        import_action = file_menu.addAction("Import Library\u2026", self._import_library)
+        import_action.setShortcut(QKeySequence("Ctrl+I"))
+        export_action = file_menu.addAction("Export Library\u2026", self._export_excel)
         export_action.setShortcut(QKeySequence("Ctrl+E"))
         file_menu.addSeparator()
         file_menu.addAction("Import Existing MongoDB Library…", self._import_legacy_library)
@@ -261,8 +278,17 @@ class MainWindow(QMainWindow):
         view_menu = menubar.addMenu("View")
         refresh_action = view_menu.addAction("Refresh", self._refresh_library)
         refresh_action.setShortcuts([QKeySequence("Ctrl+R"), QKeySequence("F5")])
+        check_action = view_menu.addAction("Check for New Chapters", lambda: self._start_site_refresh(manual=True))
+        check_action.setShortcut(QKeySequence("Ctrl+Shift+R"))
 
         help_menu = menubar.addMenu("Help")
+        help_menu.addAction("Check for Updates\u2026", lambda: self._check_for_updates(manual=True))
+        self.auto_update_action = QAction("Check for Updates Automatically", self)
+        self.auto_update_action.setCheckable(True)
+        self.auto_update_action.setChecked(bool(load_config().get("check_for_updates", True)))
+        self.auto_update_action.toggled.connect(self._set_auto_update)
+        help_menu.addAction(self.auto_update_action)
+        help_menu.addSeparator()
         help_menu.addAction("About", self._show_about)
 
         # Central widget with splitter
@@ -369,7 +395,13 @@ class MainWindow(QMainWindow):
         self.add_btn.clicked.connect(self._add_novel)
         toolbar.addWidget(self.add_btn)
 
-        self.export_btn = QPushButton("Export Excel")
+        self.import_btn = QPushButton("Import")
+        self.import_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.import_btn.setMinimumHeight(36)
+        self.import_btn.clicked.connect(self._import_library)
+        toolbar.addWidget(self.import_btn)
+
+        self.export_btn = QPushButton("Export")
         self.export_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.export_btn.setMinimumHeight(36)
         self.export_btn.clicked.connect(self._export_excel)
@@ -572,6 +604,8 @@ class MainWindow(QMainWindow):
 
     def _on_chapter_plus(self, novel_id: str):
         novel = self.repo.get_by_id(novel_id)
+        if novel and novel.is_up_to_date and novel.latest_chapter is not None:
+            return  # nothing newer to mark (the card disables the button too)
         if novel:
             # The real next chapter from the site's list when known (2 -> 2.5
             # -> 3, gaps skipped, chapter 0 first from Not started), otherwise
@@ -583,12 +617,18 @@ class MainWindow(QMainWindow):
             self._update_card(novel_id)
             self.statusbar.showMessage(f"Updated '{novel.title}' to chapter {next_chapter}", 3000)
 
-    def _start_novelfire_refresh(self):
-        """On startup, silently re-scrape every novel saved from a supported
-        site to pull in the latest chapter, chapter list and status, then
-        update each card. Novels the site already marks Completed are
-        skipped: they don't get new chapters."""
+    def _start_site_refresh(self, manual: bool = False):
+        """Re-scrape every novel saved from a supported site to pull in the
+        latest chapter, chapter list and status, then update each card. Runs
+        at startup, every few hours while the app is open (since 2.4.0), and
+        from View -> Check for New Chapters. Novels the site already marks
+        Completed are skipped: they don't get new chapters."""
         if not self.repo:
+            return
+        worker = getattr(self, "refresh_worker", None)
+        if worker is not None and worker.isRunning():
+            if manual:
+                self.statusbar.showMessage("Already checking for new chapters\u2026", 4000)
             return
         from scrapers import get_scraper_for_url
         all_novels = self.repo.get_all()
@@ -600,7 +640,10 @@ class MainWindow(QMainWindow):
             and n.site_status != "completed"
         ]
         if not novelfire_novels:
+            if manual:
+                self.statusbar.showMessage("No novels from a supported site to check.", 5000)
             return
+        self._refresh_candidates = len(novelfire_novels)
 
         self.statusbar.showMessage(
             f"Auto-refreshing {len(novelfire_novels)} novel(s) in background…"
@@ -644,8 +687,18 @@ class MainWindow(QMainWindow):
                 to_save.append(novel)
         return self.repo.update_many(to_save)
 
+    # Kept for older call sites; the refresh covers every supported site.
+    _start_novelfire_refresh = _start_site_refresh
+
     def _on_refresh_finished(self, count: int):
         self._flush_refresh()
+        if count == 0 and getattr(self, "_refresh_candidates", 0) and self._refresh_retries < REFRESH_MAX_RETRIES:
+            # No site answered at all: most likely no network yet (e.g. right
+            # after Windows sign-in). Try again shortly instead of waiting hours.
+            self._refresh_retries += 1
+            QTimer.singleShot(REFRESH_RETRY_MS, self._start_site_refresh)
+        elif count:
+            self._refresh_retries = 0
         msg = (
             f"Auto-refresh complete — {count} novel(s) checked."
             if count else "Auto-refresh complete — no novels could be checked."
@@ -658,13 +711,18 @@ class MainWindow(QMainWindow):
         dialog.exec()
 
     def _export_excel(self):
-        path, _ = QFileDialog.getSaveFileName(
+        path, chosen = QFileDialog.getSaveFileName(
             self, "Export Library",
             str(EXPORTS_DIR / "novel_library.xlsx"),
-            "Excel Files (*.xlsx)"
+            "Excel workbook (*.xlsx);;CSV (*.csv);;JSON (*.json);;XML (*.xml)"
         )
         if not path:
             return
+        # A name typed without an extension follows the chosen file type
+        import os.path
+        if os.path.splitext(path)[1].lower().lstrip(".") not in exporting.EXPORT_FORMATS:
+            wanted = chosen.rsplit("*.", 1)[-1].rstrip(")") if "*." in chosen else "xlsx"
+            path = f"{path}.{wanted}"
 
         self.export_btn.setEnabled(False)
         self.export_btn.setText("Exporting...")
@@ -676,14 +734,206 @@ class MainWindow(QMainWindow):
 
     def _on_export_done(self, path: str):
         self.export_btn.setEnabled(True)
-        self.export_btn.setText("Export Excel")
+        self.export_btn.setText("Export")
         msg = "Library exported to:" + chr(10) + path
         QMessageBox.information(self, "Export Complete", msg)
 
     def _on_export_error(self, msg: str):
         self.export_btn.setEnabled(True)
-        self.export_btn.setText("Export Excel")
+        self.export_btn.setText("Export")
         QMessageBox.critical(self, "Export Failed", msg)
+
+    # Import (2.4.0)
+
+    def _import_library(self):
+        """File -> Import Library: read a CSV/JSON/XML file, show what would
+        happen, add the chosen entries, then complete them in the background."""
+        if not self.repo:
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import Library", str(EXPORTS_DIR),
+            "Library files (*.csv *.json *.xml *.txt);;CSV (*.csv);;JSON (*.json);;XML (*.xml);;"
+            "MangaFire text export (*.txt)"
+        )
+        if not path:
+            return
+        try:
+            import_file = importing.read_import_file(path)
+        except importing.ImportFileError as e:
+            QMessageBox.warning(self, "Can't Import This File", str(e))
+            return
+        plan = importing.build_plan(import_file, self.repo.get_all())
+        dialog = ImportPreviewDialog(import_file, plan, self)
+        if dialog.exec() != ImportPreviewDialog.DialogCode.Accepted:
+            return
+        result = importing.apply_plan(self.repo, dialog.selected_plan(), dialog.site_hint())
+        self._refresh_library()
+
+        parts = [f"{len(result.created)} added"]
+        if result.updated:
+            parts.append(f"{len(result.updated)} updated")
+        message = "Import finished: " + ", ".join(parts) + "."
+        if result.snapshot:
+            message += f"\nYour library before the import was saved as {result.snapshot.name} in the backups folder."
+        complete = import_file.kind == importing.KIND_OURS
+        todo = [n for n in result.created if importing.needs_enrich(n, complete)]
+        if todo:
+            # Entries from this app's own export only need a cover, unless
+            # their latest chapter is missing or their link is still to find
+            full = None if not complete else {
+                n._id for n in todo if not n.latest_chapter or not n.source_url}
+            message += (f"\n\n{len(todo)} new entr{'ies' if len(todo) != 1 else 'y'} will now get their "
+                        "links, details and covers in the background.")
+            self._enqueue_enrich(todo, full, show_progress=True)
+        QMessageBox.information(self, "Import Library", message)
+
+    def _enqueue_enrich(self, novels, full_scrape_ids=None, show_progress=False):
+        self._enrich_queue.append((list(novels), full_scrape_ids, show_progress))
+        self._start_next_enrich()
+
+    def _start_next_enrich(self):
+        if self.enrich_worker is not None and self.enrich_worker.isRunning():
+            return
+        if not self._enrich_queue:
+            return
+        novels, full_ids, show_progress = self._enrich_queue.pop(0)
+        self._enrich_report = {"ok": 0, "problems": [], "show": show_progress}
+        self.enrich_worker = EnrichWorker(novels, full_ids)
+        self.enrich_worker.progress.connect(self._on_enrich_progress)
+        self.enrich_worker.item_done.connect(self._on_enrich_item)
+        self.enrich_worker.finished_all.connect(self._on_enrich_finished)
+        if show_progress:
+            self._enrich_progress = QProgressDialog(
+                "Finding links and details\u2026", "Stop", 0, len(novels), self)
+            self._enrich_progress.setWindowTitle("Import Library")
+            self._enrich_progress.setWindowModality(Qt.WindowModality.NonModal)
+            self._enrich_progress.setMinimumDuration(0)
+            self._enrich_progress.canceled.connect(self.enrich_worker.requestInterruption)
+            self._enrich_progress.show()
+        self.enrich_worker.start()
+
+    def _on_enrich_progress(self, done: int, total: int, title: str):
+        text = f"Finding links and details ({done + 1} of {total}): {title}"
+        if self._enrich_progress is not None:
+            self._enrich_progress.setValue(done)
+            self._enrich_progress.setLabelText(text)
+        self.statusbar.showMessage(text)
+
+    def _on_enrich_item(self, outcome):
+        novel = importing.apply_enrich(self.repo, outcome)
+        if novel is not None:
+            if outcome.cover_bytes and novel.cover_image_id:
+                self._cover_cache.pop(novel.cover_image_id, None)
+            card = self.novel_cards.get(novel._id)
+            if card:
+                card.set_novel(novel)
+        if self._enrich_report is not None:
+            if outcome.error:
+                self._enrich_report["problems"].append(f"{outcome.title}: {outcome.error}")
+            else:
+                self._enrich_report["ok"] += 1
+
+    def _on_enrich_finished(self, done: int, total: int):
+        report = self._enrich_report or {"ok": 0, "problems": [], "show": False}
+        if self._enrich_progress is not None:
+            self._enrich_progress.close()
+            self._enrich_progress = None
+        self._refresh_library()       # new covers need the cards rebuilt
+        stopped = done < total
+        summary = f"Completed {report['ok']} of {total}" + (" (stopped)" if stopped else "")
+        self.statusbar.showMessage(summary, 8000)
+        if report["show"] and (report["problems"] or stopped):
+            lines = report["problems"][:15]
+            more = len(report["problems"]) - len(lines)
+            text = summary + "."
+            if lines:
+                text += "\n\nNot everything was found for:\n" + "\n".join("\u2022 " + line for line in lines)
+                if more > 0:
+                    text += f"\n\u2026and {more} more."
+                text += "\n\nYou can paste a series link with Edit; the next refresh then fills in the rest."
+            QMessageBox.information(self, "Import Library", text)
+        self._enrich_report = None
+        self._start_next_enrich()
+
+    def _on_extension_novel_added(self, novel_id: str):
+        """Slot (main thread) for "Add to Library" in the browser extension:
+        show the new card and fetch its details, cover and chapter list."""
+        self._refresh_library()
+        novel = self.repo.get_by_id(novel_id)
+        if novel:
+            self.statusbar.showMessage(f"Added '{novel.title}' from the browser extension", 5000)
+            self._enqueue_enrich([novel])
+
+    # Updates (2.4.0)
+
+    def _set_auto_update(self, enabled: bool):
+        cfg = load_config()
+        cfg["check_for_updates"] = bool(enabled)
+        save_config(cfg)
+
+    def _maybe_check_updates(self):
+        if updates.check_due(load_config()):
+            self._check_for_updates(manual=False)
+
+    def _check_for_updates(self, manual: bool = False):
+        if self.update_worker is not None and self.update_worker.isRunning():
+            return
+        self._update_check_manual = manual
+        self.update_worker = UpdateWorker()
+        self.update_worker.done.connect(self._on_update_result)
+        self.update_worker.failed.connect(self._on_update_failed)
+        self.update_worker.start()
+        if manual:
+            self.statusbar.showMessage("Checking GitHub for a new version\u2026", 4000)
+
+    def _on_update_failed(self, msg: str):
+        if self._update_check_manual:
+            QMessageBox.warning(self, "Check for Updates",
+                                f"Couldn't reach GitHub to check for a new version.\n\n{msg}")
+
+    def _on_update_result(self, release):
+        import datetime
+        cfg = load_config()
+        cfg["last_update_check"] = datetime.datetime.utcnow().replace(microsecond=0).isoformat()
+        save_config(cfg)
+        manual = self._update_check_manual
+        if not updates.worth_offering(release, APP_VERSION, cfg, manual=manual):
+            if manual:
+                QMessageBox.information(self, "Check for Updates",
+                                        f"You're up to date: Library of Yore {APP_VERSION} is the latest version.")
+            return
+        if not self.isVisible() and getattr(self, "tray_icon", None) and not manual:
+            # Started hidden in the tray: say so quietly, ask when the window opens
+            self._pending_release = release
+            self.tray_icon.showMessage(
+                "Library of Yore", f"Version {release.tag.lstrip('vV')} is available. Open the library to update.",
+                QSystemTrayIcon.MessageIcon.Information, 5000)
+            return
+        self._show_update_dialog(release)
+
+    def _show_update_dialog(self, release):
+        version = release.tag.lstrip("vV")
+        box = QMessageBox(self)
+        box.setWindowTitle("Update Available")
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setText(f"<b>Library of Yore {version}</b> is available. You have {APP_VERSION}.")
+        notes = updates.short_notes(release.notes)
+        box.setInformativeText(
+            (notes + "\n\n" if notes else "")
+            + "Download opens the release page on GitHub. Install the new version over this one; "
+              "your library stays where it is. Remember to update the browser extension too.")
+        download = box.addButton("Download", QMessageBox.ButtonRole.AcceptRole)
+        skip = box.addButton("Skip This Version", QMessageBox.ButtonRole.RejectRole)
+        box.addButton("Later", QMessageBox.ButtonRole.DestructiveRole)
+        box.setDefaultButton(download)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is download:
+            webbrowser.open(release.page_url or updates.RELEASES_PAGE)
+        elif clicked is skip:
+            cfg = load_config()
+            cfg["skipped_version"] = version
+            save_config(cfg)
 
     def _show_about(self):
         from config import APP_VERSION
@@ -748,6 +998,9 @@ class MainWindow(QMainWindow):
             self.showNormal()
         self.raise_()
         self.activateWindow()
+        if self._pending_release is not None:
+            release, self._pending_release = self._pending_release, None
+            QTimer.singleShot(0, lambda: self._show_update_dialog(release))
 
     def _on_tray_activated(self, reason):
         if reason in (QSystemTrayIcon.ActivationReason.Trigger,
@@ -770,12 +1023,27 @@ class MainWindow(QMainWindow):
                 worker.finished.disconnect(self._on_refresh_finished)
             except (TypeError, RuntimeError):
                 pass
+            # Ask it to stop after the page it's on, and give that page time to
+            # finish, so the thread isn't torn down mid-load at exit
+            worker.requestInterruption()
+            worker.wait(10000)
 
         try:
             if self._pending_refresh:
                 self._flush_refresh()
         except Exception:
             pass
+
+        # Stop completing imported entries; what's been saved stays saved
+        enrich = getattr(self, "enrich_worker", None)
+        if enrich is not None:
+            try:
+                enrich.item_done.disconnect(self._on_enrich_item)
+                enrich.finished_all.disconnect(self._on_enrich_finished)
+            except (TypeError, RuntimeError):
+                pass
+            enrich.requestInterruption()
+            enrich.wait(10000)
 
         try:
             api_server.stop()

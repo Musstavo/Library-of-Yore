@@ -12,7 +12,7 @@ Built with Python and PyQt6 — stored locally, no database server required.
 [![PyQt6](https://img.shields.io/badge/PyQt6-6.4+-green.svg)](https://riverbankcomputing.com/software/pyqt)
 [![Storage](https://img.shields.io/badge/Storage-Local%20JSON-lightgrey.svg)]()
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.3.2-orange.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-2.4.0-orange.svg)](CHANGELOG.md)
 
 </div>
 
@@ -20,7 +20,7 @@ Built with Python and PyQt6 — stored locally, no database server required.
 
 ## Description
 
-**Library of Yore** is a desktop application for tracking your web novel and manga reading progress. Paste a novel or series URL and it automatically fetches the title, author, cover, synopsis, and latest chapter. Track where you left off, filter by status, and export your library to Excel.
+**Library of Yore** is a desktop application for tracking your web novel and manga reading progress. Paste a novel or series URL and it automatically fetches the title, author, cover, synopsis, and latest chapter. Track where you left off, filter by status, export your library (Excel, CSV, JSON or XML), and import a library from a file, including the library exports of NovelPhoenix and MangaFire.
 
 A companion **browser extension** lets your reading progress update automatically as you read, on every supported reading site including **Flame Comics novels and manga** and **MangaFire**, even when the app window is closed, since Library of Yore runs quietly in the system tray.
 
@@ -34,41 +34,44 @@ Supports **Novelfire**, **NovelPhoenix**, **Wuxiaworld**, **FreeWebNovel**, **Fl
 |---------|-------------|
 | **Visual Library** | Responsive grid view with cover images, progress bars, and status badges — column count adapts to your window size |
 | **Auto-Scrape Metadata** | Paste a URL and fetch title, author, cover, synopsis, and chapter count automatically |
-| **Auto-Refresh on Startup** | Every title from a supported site is silently re-scraped in the background when the app opens: latest chapter, chapter list, status, and synopsis update automatically |
+| **Auto-Refresh** | Every title from a supported site is silently re-scraped in the background when the app opens and every 6 hours while it runs (or now, via **View -> Check for New Chapters**): latest chapter, chapter list, status, and synopsis update automatically |
 | **Updated Badge** | Cards that received new data during auto-refresh show a gold Updated badge |
 | **Chapter Tracking** | Decimal chapters (2.5, 0.01), a real "Not started" state, chapters behind, and completion %. +1 and progress follow each site's full chapter list, including gaps, chapter 0 and locked (paid) chapters |
 | **Novels and Manga** | Each entry is a novel or a manga; a novel and its manhwa adaptation are tracked separately and never mixed up |
 | **Status Management** | Ongoing, Completed, Hiatus, Dropped, Planned. Auto-refresh never overrides a novel you marked Dropped or Planned |
 | **Search & Filter** | Filter by status, search by title/author/notes, sort by last read / rating / progress |
 | **Cover Storage** | Images stored as local files — your entire library lives in one JSON file plus a covers folder, no server required |
-| **Excel Export** | Export your entire library to `.xlsx` with one click |
+| **Import & Export** | Export to Excel, CSV, JSON or XML. Import CSV, JSON, XML or TXT: this app's own exports, NovelPhoenix's library export, MangaFire's (CSV, MyAnimeList-style XML or TXT), or any list with a title column. A preview shows what will be added, duplicates are skipped, and links, covers and chapters are found in the background |
+| **No Duplicates** | Adding a series that's already in your library (by hand, by import or from the extension) is refused, and a same-title entry from another site is only added if you say so |
+| **Update Check** | Once a day the app checks GitHub for a newer release and offers to open its download page (**Help -> Check for Updates**; can be turned off) |
 | **Dark Theme** | Antique-gold accent on a charcoal slate palette — easy on the eyes for long reading sessions |
 | **Opens Maximized** | Detects your screen size on launch and opens windowed full-screen, so you're never stuck with a cramped default window |
 | **System Tray** | Closing the window hides the app to the tray — the API server keeps running in the background. **File -> Exit** or the tray's **Quit** fully exits |
 | **Start with Windows** | Optional, asks permission on first launch. Starts hidden in the tray at login; toggle it any time under **File -> Start with Windows** (no admin rights) |
-| **Browser Extension** | Auto-updates your chapter progress as you read on Novelfire, NovelPhoenix, Wuxiaworld, FreeWebNovel, Flame Comics (novels and manga) and MangaFire, even with the window hidden |
+| **Browser Extension** | Auto-updates your chapter progress as you read on Novelfire, NovelPhoenix, Wuxiaworld, FreeWebNovel, Flame Comics (novels and manga) and MangaFire, even with the window hidden. **Add to Library** straight from a series or chapter page |
 | **Single-File Portable** | Distributes as one standalone `.exe` — no installation required |
 
 ---
 
 ## Supported Sites
 
-| Site | Type | Extension tracking | Auto-refresh | Full chapter list |
-|------|------|:--:|:--:|:--:|
-| [Novelfire](https://novelfire.net) | Novels | Yes | Yes | Yes |
-| [NovelPhoenix](https://novelphoenix.com) | Novels | Yes | Yes | Yes |
-| [Wuxiaworld](https://www.wuxiaworld.com) | Novels | Yes | Yes | Yes |
-| [FreeWebNovel](https://freewebnovel.com) | Novels | Yes | Yes | Yes |
-| [Flame Comics](https://flamecomics.xyz) | Novels | Yes | Yes | Yes |
-| [Flame Comics](https://flamecomics.xyz) | Manga / manhwa | Yes | Yes | Yes |
-| [MangaFire](https://mangafire.to) | Manga / manhwa / manhua | Yes | Yes | No (latest chapter only) |
+| Site | Type | Extension tracking | Auto-refresh | Full chapter list | Import the site's library export |
+|------|------|:--:|:--:|:--:|:--:|
+| [Novelfire](https://novelfire.net) | Novels | Yes | Yes | Yes | Same format as NovelPhoenix (not confirmed) |
+| [NovelPhoenix](https://novelphoenix.com) | Novels | Yes | Yes | Yes | Yes (JSON, CSV, XML) |
+| [Wuxiaworld](https://www.wuxiaworld.com) | Novels | Yes | Yes | Yes | The site has no export |
+| [FreeWebNovel](https://freewebnovel.com) | Novels | Yes | Yes | Yes | The site has no export |
+| [Flame Comics](https://flamecomics.xyz) | Novels | Yes | Yes | Yes | Not known |
+| [Flame Comics](https://flamecomics.xyz) | Manga / manhwa | Yes | Yes | Yes | Not known |
+| [MangaFire](https://mangafire.to) | Manga / manhwa / manhua | Yes | Yes | No (latest chapter only) | Yes (CSV, XML, TXT) |
 
 - **Extension tracking:** the browser extension records the chapter you're reading. On Flame Comics it reads the chapter number from the page title and also catches chapter changes made with Flame's Previous/Next buttons, which don't reload the page. On MangaFire the reader URL (`/title/{id}-{slug}/chapter/{internal id}`) identifies the series but its last part is an internal id, not the chapter number, so the extension reads the number from the page (tab title, headings, the selected chapter); a chapter read in any language counts toward the same series.
-- **Auto-refresh:** every title from these sites is re-checked when the app starts (titles the site marks Completed are skipped).
+- **Auto-refresh:** every title from these sites is re-checked when the app starts and every 6 hours while it runs (titles the site marks Completed are skipped). If no site could be reached at all (for example right after Windows sign-in, before the network is up), it tries again 10 minutes later.
+- **Importing a site's library export:** these exports list titles but no links, so after importing, each title is looked up on that site in the background (NovelPhoenix/Novelfire: the page made from the title, then the site's search; MangaFire: the site's search). A page is used only if its title matches exactly; anything not found is listed so you can paste its link in Edit. MangaFire's search needs a real browser, so a large MangaFire import takes a while (several seconds per title).
 - **Full chapter list:** (every site except MangaFire, see below) the app knows every chapter the site has, so **+1** follows the real list (2 -> 2.5 -> 3, gaps skipped), progress counts real chapters, and locked (paid) chapters are counted separately. How it's known:
   - **Flame Comics** and **Wuxiaworld** send their chapter data with the novel page.
   - **Novelfire, NovelPhoenix** and **FreeWebNovel** number chapter links 1, 2, 3 … with no gaps, so the site's chapter count is the whole list (no need to download dozens of list pages).
-  - **Wuxiaworld exception:** when a novel's books don't add up exactly (a book holding one more chapter than its number range, or old "book.chapter" numbering like Coiling Dragon's 21.044), that novel uses the next whole chapter instead. Paid advance chapters are still counted as locked.
+  - **Wuxiaworld** novels numbered "book.chapter" (Coiling Dragon's 21.044 is book 21, chapter 44) get their list from the books too, since 2.4.0. Only when a novel's books don't add up exactly does it fall back to the next whole chapter; paid advance chapters are still counted as locked.
 - **Sites that block plain requests** (for example with a Cloudflare "Just a moment..." check) are loaded in a real browser automatically: Microsoft Edge, which every Windows 10/11 PC has, or Google Chrome.
 - **MangaFire** identifies a series by a short id that never changes (`/title/{id}-{slug}`; older `/manga/...` and `/read/...` links redirect to it), so a saved series keeps matching even if the slug changes. It lists chapters per language; the app reads the list in the language you saved (or English), records the newest chapter, and ignores a language that shows only a single chapter in favour of one with a full list. It loads the page in a real browser (Microsoft Edge or Google Chrome must be installed), so fetching can take about 20 seconds. It doesn't keep the full list yet, so progress uses whole chapters up to the latest, and the site's Completed/Releasing status isn't read.
 - **Manga** are tracked for progress only (chapter pages aren't downloaded). This applies to Flame Comics and MangaFire. A novel and its manhwa adaptation, such as ORV on Flame, are separate entries and never update each other.
@@ -87,6 +90,9 @@ The **Library of Yore Browser Extension** detects which chapter you are reading 
 2. The extension watches the current tab and detects the chapter number, from the URL or, on Flame Comics, from the page title (on MangaFire, from the chapter shown on the page, because its reader URL carries only an internal chapter id). It also notices chapter changes that happen without a page reload (Flame's Previous/Next buttons)
 3. When you advance to a new chapter it sends the update to the app (with **Auto-sync** turned on in the popup's settings, and only for novels matched by their URL; otherwise press **Sync**)
 4. The app writes it to your local library file and refreshes the card — even if the main window is hidden
+5. On a series or chapter page that isn't in your library yet, the popup offers **Add to Library**: the entry is created at once (with the chapter you're on) and the app fetches its cover and chapters in the background
+
+Each browser tab keeps its own state, so the popup always shows the page you're looking at. If the extension and the app are different versions, the popup says so: reload the extension after every update.
 
 ### Background Tracking (System Tray)
 
@@ -148,6 +154,8 @@ Download `LibraryOfYore_Setup.exe` and run it to install to Program Files with a
 ### 2. First Launch
 
 The main window opens immediately — there's nothing to install or configure first. On the first launch the app also asks whether it may start automatically with Windows (you can change this later under **File -> Start with Windows**). Titles from every supported site begin auto-refreshing in the background.
+
+Already keep a list on NovelPhoenix or MangaFire? Export it there and bring it in with **File -> Import Library…** (see the [User Manual](USER_MANUAL.md#13-importing--exporting-your-library)).
 
 > **Upgrading to 2.1.0?** Your library is converted automatically on first launch (chapter 0 becomes "Not started"). Older versions can't open it afterwards; the dated copies in `backups\` are your way back.
 
@@ -220,7 +228,7 @@ build.bat
 ```
 Library-of-Yore/
 |-- main.py                 # Entry point — single-instance guard, crash log, --startup tray launch
-|-- api_server.py           # Local HTTP server (localhost:7337) for the browser extension; matches a browser URL to a saved title
+|-- api_server.py           # Local HTTP server (localhost:7337) for the browser extension: progress, find, add
 |-- config.py               # App configuration, paths, asset loader
 |-- startup.py              # Opt-in "Start with Windows" via the per-user Run registry key
 |-- requirements.txt        # Python dependencies
@@ -263,13 +271,18 @@ Library-of-Yore/
 |
 |-- ui/
 |   |-- setup_wizard.py     # Import Wizard — only shown if a pre-2.0 MongoDB library is found
-|   |-- main_window.py      # Primary window (grid, sidebar, toolbar, system tray)
+|   |-- main_window.py      # Primary window (grid, sidebar, toolbar, system tray, refresh/update timers)
 |   |-- novel_card.py       # Individual novel card widget
-|   `-- add_novel_dialog.py # Add/Edit novel with live scraping
+|   |-- add_novel_dialog.py # Add/Edit novel with live scraping
+|   `-- import_dialog.py    # Import preview + background worker that finds links, details and covers
 |
 |-- utils/
 |   |-- helpers.py          # Image download, resize, bytes-to-pixmap
-|   `-- chapters.py         # Chapter numbers, chapter-list ranges, progress (next / behind / %)
+|   |-- chapters.py         # Chapter numbers, chapter-list ranges, progress (next / behind / %)
+|   |-- matching.py         # Matching a URL or title to a saved entry; duplicate check
+|   |-- importing.py        # Reading CSV/JSON/XML/TXT library files, import plan, filling in imported entries
+|   |-- exporting.py        # Excel, CSV, JSON and XML export
+|   `-- updates.py          # GitHub "new version available" check
 |
 |-- tests/                  # pytest suite: python -m pytest tests
 `-- tools/
@@ -292,7 +305,8 @@ All data is stored **locally** — nothing leaves your machine, and no database 
 
 **Backup:** Copy the entire `%LOCALAPPDATA%\LibraryOfYore\` folder.
 **Restore:** Copy it back to the same location on any machine.
-**Portable backup:** Use the Excel export feature.
+**Portable backup:** **File -> Export Library…** as JSON keeps every field and can be imported again on any machine (covers are re-downloaded). Excel is for reading, not for importing back.
+**Before every import** a copy of your library is saved in `backups\` as `library-before-import-<date>.json`.
 
 > Upgrading from before 2.0? See [Quick Start](#quick-start) — Library of Yore can import your existing MongoDB library automatically.
 
@@ -311,7 +325,10 @@ All data is stored **locally** — nothing leaves your machine, and no database 
 | Chapters show wrong number | Update to v1.0.1+ — the 4-digit chapter bug is fixed |
 | Extension shows "Disconnected" | Make sure Library of Yore is running (check the system tray). If the status bar says the API is unavailable, another program is using port 7337 — close it and restart the app |
 | Launching the app again does nothing / opens no window | It is already running. A second launch brings the existing window to the front; the app never opens two copies |
-| Card not updating from extension | Confirm the novel's Source URL matches the site you are reading on, and that Auto-sync is on in the extension's settings |
+| Card not updating from extension | Confirm the novel's Source URL matches the site you are reading on, and that Auto-sync is on in the extension's settings. If the popup warns that the extension and app versions differ, reload the extension |
+| New version shows the old window, no **Import** button, or the extension's Add to Library says the app is too old | The old version is still running in the tray and is answering in place of the new one. Right-click the tray icon -> **Quit**, then start the new version. Open `http://127.0.0.1:7337/health` in a browser to see which version is running |
+| Imported entries say no link was found | The title in the export differs from the site's title (common for romanized Korean titles in MangaFire/MyAnimeList exports). Open the entry with Edit, paste its series link, and Fetch Metadata |
+| Import shows "Same title already in library" | You already have that title, often from another site. It's left unticked; tick it if you really want a second entry |
 | Flame Comics chapter not detected | Save the title with its main page URL (`/novel/N` for the novel, `/series/N` for the manga), and reload the extension after updating it. The novel and the manga are separate entries |
 | MangaFire chapter not detected | Reload the extension after updating it (`chrome://extensions` -> reload), then refresh the page. If the popup says *This page wasn't recognised as a chapter* it shows the page's path and what the page offered as a chapter label (title, headings, selected chapter): send that text in an issue, since the number is read from the page and MangaFire's layout can change. The saved title's Source URL should be its series page (`https://mangafire.to/title/{id}-{slug}`) |
 | MangaFire title shows no latest chapter, or no cover/author/genres | Needs Microsoft Edge or Google Chrome installed. Open Edit and click **Fetch Metadata** (it can take ~20 s). The app saves the page it received to `%LOCALAPPDATA%\LibraryOfYore\logs\mangafire_last_page.html`; attach that file to an issue and the parser can be fixed against the real page. The extension tracks your progress either way |

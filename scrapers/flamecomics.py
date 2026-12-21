@@ -105,6 +105,7 @@ def parse_page(html: str, kind: str, item_id: str, result: ScraperResult) -> Scr
         if price > 0:
             locked.append(c.get("chapter"))
     result.locked_list, _ = chapters.normalize_list(locked)
+    result.locked_known = True         # every chapter carries its price
 
     result.raw_data = {
         "url": f"{BASE_URL}/{kind}/{item_id}",

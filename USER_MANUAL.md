@@ -1,6 +1,6 @@
 # Library of Yore — User Manual
 
-**Version 2.3.2**
+**Version 2.4.0**
 
 A complete guide to installing, using, and troubleshooting Library of Yore, your personal desktop tracker for web novels and manga.
 
@@ -16,11 +16,11 @@ A complete guide to installing, using, and troubleshooting Library of Yore, your
 6. [The Main Library](#6-the-main-library)
 7. [Editing a Novel](#7-editing-a-novel)
 8. [Tracking Reading Progress](#8-tracking-reading-progress)
-9. [Auto-Refresh on Startup](#9-auto-refresh-on-startup)
+9. [Auto-Refresh](#9-auto-refresh)
 10. [Browser Extension](#10-browser-extension)
 11. [System Tray & Background Mode](#11-system-tray--background-mode)
 12. [Search, Filter & Sort](#12-search-filter--sort)
-13. [Exporting Your Library](#13-exporting-your-library)
+13. [Importing & Exporting Your Library](#13-importing--exporting-your-library)
 14. [Settings & Configuration](#14-settings--configuration)
 15. [Data Backup & Migration](#15-data-backup--migration)
 16. [Building from Source](#16-building-from-source)
@@ -95,7 +95,7 @@ On the very first launch, Library of Yore checks whether a local library file (`
 
 ### Typical Case — Fresh Install, No Previous MongoDB Library
 
-The main window opens immediately with an empty library, and titles from the supported sites (once you've added some) begin auto-refreshing in the background on future launches (see [Section 9](#9-auto-refresh-on-startup)). Skip ahead to [Section 5](#5-adding-a-novel).
+The main window opens immediately with an empty library, and titles from the supported sites (once you've added some) begin auto-refreshing in the background on future launches (see [Section 9](#9-auto-refresh)). Skip ahead to [Section 5](#5-adding-a-novel).
 
 ### If an Existing MongoDB Library Is Found
 
@@ -202,9 +202,10 @@ The main window has three sections.
 | Button | Action |
 |--------|--------|
 | **+ Add Novel** | Open the Add Novel dialog |
-| **Export Excel** | Save your full library to a `.xlsx` spreadsheet |
+| **Import** | Bring in a library file (CSV, JSON, XML or TXT), see [Section 13](#13-importing--exporting-your-library) |
+| **Export** | Save your full library as Excel, CSV, JSON or XML |
 
-> To manually reload novels from the database, use **View -> Refresh** in the menu bar.
+> To reload the cards from your library file, use **View -> Refresh**. To check the sites for new chapters right now, use **View -> Check for New Chapters**.
 
 ### Novel Cards
 
@@ -235,7 +236,7 @@ Each novel card shows:
 | Action | How |
 |--------|-----|
 | Open full details / edit | Left-click the card |
-| Mark the next chapter read | Click the **+1** button on the card (hover it to see which chapter it will record) |
+| Mark the next chapter read | Click the **+1** button on the card (hover it to see which chapter it will record). It's greyed out when you're already at the site's latest chapter |
 | Open source URL in browser | Click the **Link** button |
 | Edit or Delete | Right-click for context menu |
 
@@ -252,7 +253,9 @@ Each novel card shows:
    - Title, author, synopsis
 4. Click **Save Novel**
 
-Saving an edit changes only the fields shown in the dialog. **Date Added**, **Read Count** and the cover are kept as they were unless you change them, and **Last Read** only moves if you changed **Current Chapter**.
+Saving an edit changes only the fields **you changed** in the dialog. Anything else is kept as it is stored at the moment you click Save, so a chapter the browser extension recorded, or new chapters the auto-refresh found while the dialog was open, are not undone (before 2.4.0 they were). **Date Added**, **Read Count** and the cover are kept as they were unless you change them, and **Last Read** only moves if you changed **Current Chapter**.
+
+If you change the **Source URL** to a series that's already in your library, the save is refused: a second copy of the same series wouldn't receive progress from the extension. A different entry with the **same title** (often the same novel from another site) asks before saving.
 
 To delete a novel: right-click its card -> **Delete**. This also removes its cover image file from the `covers\` folder.
 
@@ -264,7 +267,8 @@ To delete a novel: right-click its card -> **Delete**. This also removes its cov
 
 **Quick (one click):** Click the **+1** button on any card. It records the *next* chapter and updates the last-read timestamp:
 - When the site's chapter list is known (every supported site except MangaFire, which stores only the newest chapter), +1 follows that list: 2 -> 2.5 -> 3, skips numbers the site doesn't have, and from **Not started** goes to the first chapter the site lists (0 or 0.01 if it has one)
-- Otherwise it goes to the next whole chapter (45.5 -> 46), and from Not started to chapter 1
+- Otherwise it goes to the next whole chapter (45.5 -> 46), and from Not started to chapter 1. It never goes past the latest chapter the site lists: on 7.1 with 7.2 out, +1 records 7.2
+- When you're already at the site's latest chapter, +1 is greyed out (Edit still lets you type any chapter)
 
 **Precise:** Open the novel -> change the **Current Chapter** number -> Save. Decimals are allowed; clear the field to mark the novel as not started.
 
@@ -277,7 +281,7 @@ To delete a novel: right-click its card -> **Delete**. This also removes its cov
 | Progress bar | With a chapter list: chapters read / chapters the site lists (so gaps, chapter 0 and decimals count correctly). Without one: current / latest |
 | Chapters behind | How many chapters are left (card tooltip, Excel export) |
 | Locked | How many of the chapters left are locked/paid on the site (Flame Comics); they still count as "behind" |
-| Up to date | Nothing left to read: the chapter label turns green |
+| Up to date | Nothing left to read: the chapter label turns green. Decimal chapters count exactly (7.1 of 7.2 is one behind, not up to date) |
 | Percentage | Exact completion %, shown in the browser extension popup and the Excel export |
 
 > **Upgrading from 2.0.x:** your library is converted automatically the first time 2.1.0 opens. Novels that were at chapter 0 become **Not started**, and the old "total chapters" becomes the latest chapter. After that, the library can't be opened by an older version: keep the dated copies in `backups\` if you might go back.
@@ -292,16 +296,18 @@ Other edits and the startup auto-refresh don't change either value, so sorting b
 
 ---
 
-## 9. Auto-Refresh on Startup
+## 9. Auto-Refresh
 
-Every time Library of Yore opens, it silently re-scrapes your **Novelfire, NovelPhoenix, Wuxiaworld, FreeWebNovel, Flame Comics and MangaFire** titles in the background to check for new chapters, status changes, or updated synopsis text. No action is required: it happens automatically. Titles the site already marks **Completed** are skipped, since they won't get new chapters.
+Every time Library of Yore opens, and then **every 6 hours while it runs** (it can sit in the tray for days), it silently re-scrapes your **Novelfire, NovelPhoenix, Wuxiaworld, FreeWebNovel, Flame Comics and MangaFire** titles in the background to check for new chapters, status changes, or updated synopsis text. No action is required: it happens automatically. Titles the site already marks **Completed** are skipped, since they won't get new chapters.
+
+To check right away, use **View -> Check for New Chapters** (`Ctrl+Shift+R`). If a refresh couldn't reach a single site (typically at Windows sign-in, before the network is up), it tries again 10 minutes later, up to three times.
 
 ### What Gets Updated
 
 | Field | Updated? |
 |-------|---------|
 | Latest chapter | Yes: the highest chapter the site lists |
-| Chapter list and locked chapters | Yes (every supported site; see the README's Supported Sites table for how) |
+| Chapter list and locked chapters | Yes (every supported site except MangaFire; see the README's Supported Sites table for how). Chapters that stop being locked are no longer counted as locked |
 | Status | Yes: picks up Ongoing -> Completed transitions automatically. A novel you marked **Dropped** or **Planned** keeps your status |
 | Synopsis | Yes — pulls the current synopsis text from the novel page |
 | Cover image | No — covers are not re-downloaded on auto-refresh |
@@ -329,7 +335,7 @@ Cards that changed show the Updated badge. All changes are saved together once t
 - Titles from every supported site (Novelfire, NovelPhoenix, Wuxiaworld, FreeWebNovel, Flame Comics, MangaFire) are refreshed
 - If a site blocks plain requests (for example a Cloudflare "Just a moment..." check), the app loads the page in Microsoft Edge or Google Chrome in the background instead. Nothing opens on screen
 - If a scrape fails for an individual novel (network error, site unavailable), it is silently skipped and the rest continue
-- Novels are refreshed one at a time with a short pause between them, so a large library takes a little while to finish
+- Novels are refreshed one at a time with a short pause between them, so a large library takes a little while to finish. When pages need the hidden browser, one browser is reused for the whole refresh instead of starting one per page
 
 ---
 
@@ -356,6 +362,21 @@ Progress only ever moves forward: opening an older chapter never lowers what's s
 On sites that change chapters without reloading the page (Flame Comics' Previous/Next buttons), the extension notices each change and reports the new chapter too.
 
 The card updates **live** even if the main window is hidden in the system tray.
+
+### Adding a Novel from the Browser
+
+On a series page or a chapter page that isn't in your library yet, open the popup and click **Add to Library**. The entry is created straight away with the page's title and link (and, on a chapter page, the chapter you're on as your progress); the app then fetches its cover, latest chapter and chapter list in the background and the card appears in the grid. You don't need to open the app.
+
+- If the series is already in your library, the popup says so and nothing is added
+- If a novel with the **same title** is already in your library from another site, the popup tells you, and the button changes to **Add anyway** in case you really want both
+
+### One State per Tab
+
+The extension remembers what each browser tab is reading, so the popup always describes the tab you opened it on, and **Sync** sends that tab's chapter (before 2.4.0 it showed whichever tab had reported last). The toolbar badge is per tab too.
+
+### Version Check
+
+If the extension and the app are different versions, the popup shows a note at the top. After updating Library of Yore, reload the extension (`chrome://extensions` -> reload, or **Load unpacked** the new folder) so they match.
 
 ### Installing the Extension
 
@@ -464,11 +485,57 @@ Only checked statuses are displayed. If you uncheck **all** of them the library 
 
 ---
 
-## 13. Exporting Your Library
+## 13. Importing & Exporting Your Library
 
-Click **Export Excel** in the toolbar. Choose a save location. The file opens in Excel or any spreadsheet app.
+### Exporting
 
-### Exported Columns
+Click **Export** in the toolbar (or **File -> Export Library…**, `Ctrl+E`), choose a location and pick the file type:
+
+| Type | Best for |
+|------|----------|
+| **Excel (.xlsx)** | Reading, sharing, sorting in a spreadsheet. Not meant for importing back |
+| **JSON (.json)** | A complete copy of your list: every field (link, chapters, chapter list, progress, dates, notes) and can be imported again on any PC |
+| **CSV (.csv)** | The same fields as JSON in a table; opens in Excel with accented and CJK titles intact |
+| **XML (.xml)** | The same fields as JSON, for other tools |
+
+Covers aren't inside any export; an import re-downloads them from their links.
+
+### Importing
+
+Click **Import** in the toolbar (or **File -> Import Library…**, `Ctrl+I`) and choose a file. These are understood, recognised by their content, not by their name:
+
+| File | Where it comes from | What's in it |
+|------|---------------------|--------------|
+| JSON, CSV or XML exported by Library of Yore | **Export**, above | Everything |
+| NovelPhoenix library export (JSON, CSV or XML) | Your NovelPhoenix library page | Titles and your reading status (Reading, Plan to Read, ...). No links |
+| MangaFire export: CSV | MangaFire's export | Titles, your status (folder) and the chapter you're on. No MangaFire links. **The best of MangaFire's three files** |
+| MangaFire export: XML (MyAnimeList format) | MangaFire's export, or MyAnimeList itself | Titles, status, chapter, score. Only series that have a MyAnimeList entry, so it can hold fewer than the CSV |
+| MangaFire export: TXT | MangaFire's export | Titles and status only |
+| Any other CSV, JSON or XML | Another tracker, a spreadsheet | Anything with a **title** column. Columns named like url/link, author, chapter/progress, status, notes, rating, genres are picked up too |
+
+A Novelfire export (if Novelfire offers one) has the same format as NovelPhoenix's: the app reads it the same way, and a file whose name contains "novelfire" is looked up on Novelfire. Wuxiaworld and FreeWebNovel don't offer a library export.
+
+**The preview.** Before anything changes, a window lists every entry and what will happen to it:
+
+| Shown as | Meaning | Ticked? |
+|----------|---------|:--:|
+| New | Not in your library yet | Yes |
+| Same title already in library (site) | You have a novel with this title, often the same one from another site | No (tick to add it anyway) |
+| Already in library; progress X -> Y | The same series, and the file has you further along | Yes (updates your chapter; never moves it back) |
+| Already in library / Listed twice in this file | Nothing to do | Can't be ticked |
+
+Statuses are translated: Reading -> Ongoing, Plan to Read -> Planned, On-Hold -> Hiatus, Dropped, Completed. "Unknown" becomes Ongoing until the next refresh fills in what the site says. NovelPhoenix's "favorite" flag isn't imported.
+
+**Files without links** (NovelPhoenix, MangaFire): pick the site to look the titles up on (the preview suggests one). After you click **Import**:
+
+1. Your library is copied to `backups\library-before-import-<date>.json` first, so an import can always be undone by putting that file back as `library.json`
+2. The entries are added at once and appear in the grid
+3. In the background, each title is looked up on the site; a page is used only if its title matches **exactly** (ignoring case and punctuation), so a wrong guess never becomes a wrong link. Its cover, latest chapter and details are filled in. A progress window shows how far it is, and **Stop** halts it (what's done stays done)
+4. At the end, entries whose page couldn't be found are listed: open each with **Edit**, paste its series link and click **Fetch Metadata**
+
+MangaFire's search only works in a real browser, so each MangaFire title takes several seconds (Microsoft Edge or Google Chrome must be installed): a few hundred titles can take an hour or more. You can keep using the app meanwhile. Titles in MyAnimeList's romanized form (e.g. Korean titles) may not match MangaFire's English titles and will be listed for a manual link.
+
+### Excel Columns
 
 | Column | Description |
 |--------|-------------|
@@ -488,6 +555,8 @@ Click **Export Excel** in the toolbar. Choose a save location. The file opens in
 | Rating | Your 0–10 rating |
 | Genres | Comma-separated |
 | Notes | Your personal notes |
+
+Notes or titles that begin with "=" are written as text, so Excel doesn't try to treat them as formulas.
 
 ### Uses
 
@@ -517,6 +586,13 @@ Open this file in any text editor to edit manually.
 | `default_sort` | `last_read` | Reserved for future use, not currently read (the app always starts sorted by Last Read) |
 | `startup_prompt_shown` | `false` | Set to `true` once the first-run "Start with Windows?" question has been answered |
 | `run_at_startup` | `false` | Remembers your answer. The real switch is the per-user Windows `Run` key, which **File -> Start with Windows** edits |
+| `check_for_updates` | `true` | Check GitHub for a new version once a day. **Help -> Check for Updates Automatically** switches it |
+| `last_update_check` | (empty) | When the last automatic check ran |
+| `skipped_version` | (empty) | A version you chose **Skip This Version** for; it isn't offered again (a manual check still shows it) |
+
+### Update Check
+
+Once a day (about 30 seconds after the app starts, and again while it runs) Library of Yore asks GitHub whether a newer release exists. If one does, it shows what's new with three choices: **Download** opens the release page in your browser, **Skip This Version** never mentions that version again, and **Later** asks next time. Nothing is downloaded or installed by the app itself: install the new version over the old one (your library is kept) and reload the browser extension. When the app is hidden in the tray, a tray notification appears instead and the question waits until you open the window. **Help -> Check for Updates…** checks right away, and also tells you when you're already up to date.
 
 ### Reset to Defaults
 
@@ -551,9 +627,9 @@ Copy that same folder back to `%LOCALAPPDATA%\LibraryOfYore\` — on the same PC
 
 You don't need to do this manually — see [Section 4](#4-first-launch--import-wizard). If you skipped the import and want to run it again, use **File -> Import Existing MongoDB Library…** from the menu bar (as long as MongoDB is still installed and running).
 
-### Lightweight Backup (Excel)
+### Portable Backup (Export)
 
-Use **Export Excel** from the toolbar. This gives you a readable spreadsheet but does not include cover images. Use it as a readable reference or to re-add novels on a new machine.
+**Export** as JSON for a single file holding your whole list (every field except the cover images). **Import** it on another PC to get everything back; covers are re-downloaded. Excel is for reading only.
 
 ---
 
@@ -716,6 +792,20 @@ Update to **v1.3.0** — earlier versions read status from the entire page text 
 - Click **Fetch Metadata** again — the cover URL may have expired
 - Use **Load from File** to manually set a local image
 
+### After Updating, the App Looks the Same (No Import Button) or Add to Library Fails
+
+The previous version is still running, usually hidden in the system tray, and only one copy can run at a time. From 2.4.0 on, starting the new version tells you which version is running; an older one simply brought its own window back. Right-click the tray icon, choose **Quit**, then start the new version. To see which version is running, open `http://127.0.0.1:7337/health` in your browser. After updating the app, also reload the browser extension at `chrome://extensions`.
+
+### Import Says the File Can't Be Used
+
+- The file must be a `.csv`, `.json`, `.xml` or `.txt` library export. A CSV needs a **title** column
+- XML files that declare a DOCTYPE or entities are refused on purpose (no library export needs them)
+- Saved by Excel in an old format? Save the CSV again as "CSV UTF-8"; a Windows-1252 file is still read, but UTF-8 keeps every character
+
+### Imported Entries Have No Link
+
+The title couldn't be matched exactly on the site. Open the entry with **Edit**, paste the series link, and click **Fetch Metadata**. The next refresh keeps it up to date from then on.
+
 ### Excel Export Fails
 
 - Make sure the target folder is writable (try Desktop or Documents)
@@ -740,7 +830,9 @@ Update to **v1.3.0** — earlier versions had Qt's `autoDefault` button behaviou
 |----------|--------|
 | `Ctrl + N` | Add new novel |
 | `Ctrl + R` | Refresh library |
-| `Ctrl + E` | Export to Excel |
+| `Ctrl + E` | Export the library (Excel, CSV, JSON or XML) |
+| `Ctrl + I` | Import a library file |
+| `Ctrl + Shift + R` | Check the sites for new chapters now |
 | `Ctrl + Q` | Exit the app completely |
 | `F5` | Refresh library |
 | `Enter` (in Add/Edit dialog URL field) | Trigger Fetch Metadata |
@@ -771,7 +863,7 @@ Yes. See [Section 16 — Adding a New Scraper](#adding-a-new-scraper).
 Webnovel uses Cloudflare and JavaScript-heavy anti-bot protection that makes reliable scraping impossible without constant maintenance.
 
 **Q: How do I back up my library?**
-Copy the `%LOCALAPPDATA%\LibraryOfYore\` folder for a complete backup (includes covers), or use **Export Excel** from the toolbar for a human-readable reference copy. See [Section 15](#15-data-backup--migration).
+Copy the `%LOCALAPPDATA%\LibraryOfYore\` folder for a complete backup (includes covers), or **Export** as JSON for a single file you can import again anywhere (covers are re-downloaded). See [Section 15](#15-data-backup--migration).
 
 **Q: Can I edit the config file directly?**
 Yes. `%LOCALAPPDATA%\LibraryOfYore\config.json` is plain JSON. Edit with any text editor. Delete it to reset all settings to defaults.
@@ -785,8 +877,14 @@ On the first launch the app asks. You can also turn it on or off at any time fro
 **Q: Where do I download the browser extension?**
 From the [Releases](https://github.com/NurAbir/Library-of-Yore/releases) page on GitHub. Download `Library.of.Yore.Browser.Extension.zip` from the latest release and follow the instructions in [Section 10](#10-browser-extension).
 
-**Q: Which novels get auto-refreshed on startup?**
-Titles from every supported site (**Novelfire**, **NovelPhoenix**, **Wuxiaworld**, **FreeWebNovel**, **Flame Comics** and **MangaFire**), except those the site marks Completed. MangaFire's own Completed status isn't read, so its titles are always re-checked.
+**Q: Can I bring in my library from NovelPhoenix or MangaFire?**
+Yes. Export it on the site, then **Import** it here; see [Section 13](#13-importing--exporting-your-library). Wuxiaworld and FreeWebNovel have no export to import.
+
+**Q: Will the app tell me about new versions?**
+Yes, once a day it checks GitHub and offers the download page. Turn it off under **Help -> Check for Updates Automatically**.
+
+**Q: Which novels get auto-refreshed?**
+At startup and every 6 hours: titles from every supported site (**Novelfire**, **NovelPhoenix**, **Wuxiaworld**, **FreeWebNovel**, **Flame Comics** and **MangaFire**), except those the site marks Completed. MangaFire's own Completed status isn't read, so its titles are always re-checked.
 
 **Q: Why does a Flame title show chapters as "behind" that I can't read for free?**
 Locked (paid) chapters still exist on the site, so they count as behind. The card tooltip shows how many of them are locked, e.g. "12 behind, 8 locked".
@@ -803,6 +901,6 @@ Make sure you replaced `scrapers/novelfire.py` with the v1.3.0 version and rebui
 
 **Happy Reading!**
 
-*Library of Yore v2.3.2*
+*Library of Yore v2.4.0*
 
 </div>

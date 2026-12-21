@@ -25,6 +25,9 @@
   <!-- Main content -->
   <main id="main">
 
+    <!-- The extension and the app are different versions (2.4.0) -->
+    <p id="version-banner" class="version-banner hidden"></p>
+
     <!-- Offline state -->
     <section id="view-offline" class="view hidden">
       <p class="offline-title">App not running</p>
@@ -78,10 +81,37 @@
         <!-- Not found -->
         <div id="lib-not-found" class="hidden">
           <p class="not-found-text">This novel isn't in your library yet.</p>
-          <p class="not-found-hint">Add it via the desktop app using the source URL.</p>
+          <button id="btn-add" class="btn btn--primary">Add to Library</button>
+          <p id="add-state" class="sync-state"></p>
         </div>
       </div>
 
+    </section>
+
+    <!-- On a series page (not a chapter) -->
+    <section id="view-series" class="view hidden">
+      <div class="card card--reading">
+        <div class="card-label">THIS SERIES</div>
+        <div class="novel-title" id="series-title">—</div>
+        <div class="chapter-row">
+          <span class="site-tag" id="series-site"></span>
+        </div>
+      </div>
+      <div class="card card--library" id="series-card">
+        <div class="card-label">IN YOUR LIBRARY</div>
+        <div id="series-found" class="hidden">
+          <div class="lib-title" id="series-lib-title">—</div>
+          <div class="lib-meta">
+            <span>Stored at</span>
+            <strong id="series-lib-chapter">—</strong>
+          </div>
+        </div>
+        <div id="series-not-found" class="hidden">
+          <p class="not-found-text">This series isn't in your library yet.</p>
+          <button id="btn-add-series" class="btn btn--primary">Add to Library</button>
+          <p id="add-series-state" class="sync-state"></p>
+        </div>
+      </div>
     </section>
 
   </main>

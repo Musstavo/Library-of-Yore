@@ -104,8 +104,12 @@ class AddNovelDialog(QDialog):
         self.setMinimumSize(750, 600)
         self.resize(800, 800)
         self._build_ui()
+        self._loaded_form = {}
         if self.is_edit:
             self._load_novel_data()
+            # What the form showed when it opened: Save applies only fields
+            # that differ from this (see _save_novel).
+            self._loaded_form = self._collect_form()
 
     def keyPressEvent(self, event):
         """Block Enter/Return from triggering any button in the dialog.
@@ -589,20 +593,16 @@ class AddNovelDialog(QDialog):
                 self.cover_image_bytes = cover_bytes
                 self._update_cover_preview(cover_bytes)
 
-    def _save_novel(self):
-        title = self.title_input.text().strip()
-        if not title:
-            QMessageBox.warning(self, "Validation Error", "Title is required.")
-            return
-
+    def _collect_form(self) -> dict:
+        """The novel fields as this form currently shows them."""
         source_url = self.url_input.text().strip()
         scraper = get_scraper_for_url(source_url) if source_url else None
         if scraper:
             # Save the series page, not whatever chapter link was pasted, so
             # the extension's URL matching keeps working as you read on.
             source_url = scraper.canonical_page_url(source_url)
-        form = dict(
-            title=title,
+        return dict(
+            title=self.title_input.text().strip(),
             author=self.author_input.text().strip(),
             source_url=source_url,
             source_name=scraper.SOURCE_NAME if scraper else "manual",
@@ -617,24 +617,70 @@ class AddNovelDialog(QDialog):
             synopsis=self.synopsis_input.toPlainText().strip(),
             notes=self.notes_input.toPlainText().strip(),
         )
+
+    def _confirm_duplicate(self, dup) -> bool:
+        """Ask before saving a second copy of a novel. Returns True to save anyway.
+        A copy of the same series on the same site is refused outright."""
+        existing = dup.novel
+        if dup.kind == "link":
+            QMessageBox.warning(
+                self, "Already in Your Library",
+                f"\u201c{existing.title}\u201d is already in your library with this link.\n\n"
+                "A second copy wouldn't receive progress from the browser extension, "
+                "so it wasn't added. Edit the existing entry instead.")
+            return False
+        site = existing.source_name if existing.source_name != "manual" else "no site"
+        reply = QMessageBox.question(
+            self, "Same Title Already in Library",
+            f"\u201c{existing.title}\u201d is already in your library ({site}).\n\n"
+            "Add this one as a separate entry anyway?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        return reply == QMessageBox.StandardButton.Yes
+
+    def _save_novel(self):
+        form = self._collect_form()
+        title = form["title"]
+        if not title:
+            QMessageBox.warning(self, "Validation Error", "Title is required.")
+            return
         if self.scraped_site_status:
             form["site_status"] = self.scraped_site_status
 
+        # No second copy of a series (2.4.0): before, the same link could be
+        # added twice and the extension only ever updated the first copy.
+        from utils.matching import find_duplicate
+        url_changed = not self.is_edit or form["source_url"] != self._loaded_form.get("source_url")
+        title_changed = not self.is_edit or title != self._loaded_form.get("title")
+        if url_changed or title_changed:
+            dup = find_duplicate(self.repo.get_all(),
+                                 form["source_url"] if url_changed else "",
+                                 title if title_changed else "",
+                                 form["content_type"],
+                                 exclude_id=self.novel._id if self.is_edit else None)
+            if dup and not self._confirm_duplicate(dup):
+                return
+
         if self.is_edit:
-            # Start from the stored record and change only what this form
-            # edits. Before v2.0.2 an edit rebuilt the novel from scratch,
-            # which reset Date Added and Read Count and dropped the cover URL
-            # and scrape info on every save.
-            novel = dataclasses.replace(self.novel, **form)
-            if novel.current_chapter != self.novel.current_chapter:
+            # Start from the record as it is stored NOW and apply only the
+            # fields changed in this dialog. Before 2.4.0 the dialog wrote back
+            # everything it loaded, so progress the browser extension saved
+            # (or chapters the auto-refresh found) while it was open was lost.
+            stored = self.repo.get_by_id(self.novel._id) or self.novel
+            changed = {k: v for k, v in form.items() if v != self._loaded_form.get(k)}
+            novel = dataclasses.replace(stored, **changed)
+            if "current_chapter" in changed and novel.current_chapter != stored.current_chapter:
                 novel.last_read = datetime.datetime.utcnow()
                 novel.read_count += 1
         else:
             novel = Novel(**form)
 
         if self.cover_changed:
-            if self.is_edit and self.novel.cover_image_id:
-                self.repo.delete_cover(self.novel.cover_image_id)
+            # The stored record's cover (the background import may have set
+            # one while this dialog was open), so no cover file is orphaned
+            old_cover = novel.cover_image_id if self.is_edit else None
+            if old_cover:
+                self.repo.delete_cover(old_cover)
             if self.cover_image_bytes:
                 novel.cover_image_id = self.repo.save_cover(self.cover_image_bytes, title + ".jpg")
                 novel.cover_url = self.cover_source_url

@@ -38,6 +38,11 @@ class NovelfireScraper(BaseScraper):
     def canonical_page_url(self, url: str) -> str:
         return self.canonical_url(url)
 
+    def find_series_url(self, title: str):
+        """Look up a series page by its title (library imports, 2.4.0); see
+        the module-level find_series_url."""
+        return find_series_url(self, title)
+
     def scrape(self, url: str) -> ScraperResult:
         result = ScraperResult(source_name=self.SOURCE_NAME)
         if not self.can_handle(url):
@@ -135,3 +140,108 @@ class NovelfireScraper(BaseScraper):
         if result.latest_chapter:
             result.latest_chapter = chapters.parse_chapter(result.latest_chapter)
         return result
+
+
+# Finding a series link from a title (2.4.0, for library imports)
+#
+# NovelPhoenix's library export lists only an internal id and the title, with
+# no link. The link is looked up in two ways, cheapest first, and a candidate
+# is accepted only if the page it leads to has the same title, so a wrong
+# guess never becomes a wrong entry:
+#   1. the slug made from the title (/novel/shadow-slave): one request
+#   2. the site's own search page, taking links to novel pages whose text is
+#      the same title
+# NOTE: the site's slug rule and search URL couldn't be checked against the
+# live site when this was written (it refuses automated browsers), so both
+# are best-effort; anything not found is reported for a manual link.
+
+_APOSTROPHES = "'\u2019\u2018`"
+
+
+def slug_candidates(title: str) -> list:
+    """Likely slugs for a title, most likely first: apostrophes dropped
+    ("dads-restaurant") and apostrophes as separators ("dad-s-restaurant")."""
+    import unicodedata
+    t = unicodedata.normalize("NFKD", title or "")
+    t = "".join(c for c in t if not unicodedata.combining(c)).lower()
+    dropped = re.sub(f"[{_APOSTROPHES}]", "", t)
+    out = []
+    for variant in (dropped, t):
+        slug = re.sub(r"[^a-z0-9]+", "-", variant).strip("-")
+        if slug and slug not in out:
+            out.append(slug)
+    return out
+
+
+def _page_missing(url: str) -> bool:
+    """True only when a plain request says for certain that the page doesn't
+    exist (404/410), so a wrong slug costs one quick request instead of a
+    slow real-browser attempt. Anything else (blocked, timeout) is "maybe"."""
+    import requests
+    from config import REQUEST_TIMEOUT
+    from scrapers.base import _request_headers
+    try:
+        resp = requests.get(url, headers=_request_headers(), timeout=REQUEST_TIMEOUT, allow_redirects=True)
+        return resp.status_code in (404, 410)
+    except Exception:
+        return False
+
+
+def _search_links(html: str, base: str, book_path: str, title: str) -> list:
+    """Novel-page links on a search results page whose text is `title`."""
+    from utils.importing import titles_match
+    soup = BeautifulSoup(html, "html.parser")
+    found = []
+    pattern = re.compile(rf"^/{book_path}/([^/?#]+)/?$", re.IGNORECASE)
+    for a in soup.find_all("a", href=True):
+        href = a["href"]
+        if href.startswith(base):
+            href = href[len(base):]
+        m = pattern.match(href)
+        if not m:
+            continue
+        text = a.get("title") or a.get_text(" ", strip=True)
+        if titles_match(text, title):
+            url = f"{base}/{book_path}/{m.group(1)}"
+            if url not in found:
+                found.append(url)
+    return found[:3]
+
+
+def find_series_url(scraper, title: str):
+    """(series page URL, ScraperResult) for a title on a Novelfire-template
+    site, or (None, None). The result is the scrape of the page found, reused
+    so it isn't fetched twice."""
+    from urllib.parse import quote_plus
+    from utils.importing import titles_match
+    base = f"https://{scraper.DOMAIN_PATTERNS[0]}"
+
+    def verified(url):
+        if _page_missing(url):
+            return None
+        result = scraper.scrape(url)
+        return result if result.success and titles_match(result.title, title) else None
+
+    for slug in slug_candidates(title):
+        url = f"{base}/{scraper.BOOK_PATH}/{slug}"
+        result = verified(url)
+        if result:
+            return url, result
+
+    try:
+        html = fetch_html(f"{base}/search?keyword={quote_plus(title)}")
+    except FetchError:
+        return None, None
+    for url in _search_links(html, base, scraper.BOOK_PATH, title):
+        result = verified(url)
+        if result:
+            return url, result
+    return None, None
+
+
+def linkless_resolver(source_name: str):
+    """The scraper that can find links for a link-less import from this site."""
+    from scrapers.novelphoenix import NovelPhoenixScraper
+    from scrapers.mangafire import MangaFireScraper
+    return {"novelphoenix": NovelPhoenixScraper, "novelfire": NovelfireScraper,
+            "mangafire": MangaFireScraper}[source_name]()

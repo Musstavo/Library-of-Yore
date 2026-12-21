@@ -238,10 +238,12 @@ def apply_scrape_result(novel: Novel, result) -> bool:
         if locked_list != novel.locked_list:
             novel.locked_list = locked_list
             changed = True
-    elif result.locked_list:
+    elif result.locked_list or getattr(result, "locked_known", False):
         # Wuxiaworld's simple-mode result has no full chapter list but does
         # know which of the newest chapters are paid ("advance"). Before
-        # 2.3.1 that locked list was silently dropped.
+        # 2.3.1 that locked list was silently dropped; before 2.4.0 an empty
+        # one (every chapter free again) was ignored, so chapters that had
+        # turned free stayed counted as locked.
         locked_list = ch.encode_ranges(result.locked_list)
         if locked_list != novel.locked_list:
             novel.locked_list = locked_list
@@ -334,6 +336,22 @@ class NovelRepository:
                 self.table.remove(query)
             self.table.insert(doc)
         return novel._id
+
+    def insert_many(self, novels: List[Novel]) -> List[str]:
+        """Insert several new novels with one file write (the importer, 2.4.0).
+        Each gets a fresh id unless it already has one; existing records with
+        the same id are replaced, as in insert()."""
+        for n in novels:
+            if not n._id:
+                n._id = uuid.uuid4().hex
+        if not novels:
+            return []
+        ids = {n._id for n in novels}
+        with get_lock():
+            backup_library_file()
+            self.table.remove(Query()._id.one_of(list(ids)))
+            self.table.insert_multiple([self._to_doc(n) for n in novels])
+        return [n._id for n in novels]
 
     def update(self, novel: Novel) -> bool:
         """Update existing novel by _id.

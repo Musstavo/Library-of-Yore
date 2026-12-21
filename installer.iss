@@ -2,7 +2,7 @@
 ; Requires Inno Setup 6.x: https://jrsoftware.org/isdl.php
 
 #define MyAppName     "Library of Yore"
-#define MyAppVersion  "2.3.2"
+#define MyAppVersion  "2.4.0"
 #define MyAppPublisher "LibraryOfYore"
 #define MyAppExeName  "LibraryOfYore.exe"
 
@@ -71,6 +71,12 @@ SolidCompression=yes
 WizardStyle=modern
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
+; Close a running copy (often hidden in the tray) before replacing its files.
+; Without this an upgrade could leave the old version running, still
+; answering the browser extension, so the new version seemed to do nothing.
+CloseApplications=force
+CloseApplicationsFilter=*.exe
+RestartApplications=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

@@ -188,7 +188,9 @@ def compute_progress(current: Optional[str], latest: Optional[str],
         return Progress(next_chapter, behind, total, percent, behind == 0 and cur is not None,
                         locked_behind, "list")
 
-    # Simple mode: whole chapters 1..latest.
+    # Simple mode: whole chapters 1..latest. Decimal chapters (MangaFire's
+    # 7.1 / 7.2) are compared exactly: before 2.4.0 both sides were rounded
+    # down first, so 7.1 of 7.2 showed "Up to date" and +1 jumped to 8.
     next_chapter = after_floor()
     if lat is None:
         return Progress(next_chapter, None, None, 0.0, False, locked_behind, "simple")
@@ -198,9 +200,16 @@ def compute_progress(current: Optional[str], latest: Optional[str],
         percent = 0.0
     else:
         behind = max(0, lat_floor - int(cur.to_integral_value(rounding=ROUND_FLOOR)))
-        percent = 100.0 if lat == 0 else round(min(100.0, float(cur / lat * 100)), 1)
+        if behind == 0 and cur < lat:
+            behind = 1          # e.g. on 7.1 with 7.2 out: at least one left
+        if cur < lat and key(next_chapter) > lat:
+            next_chapter = _fmt(lat)   # never step past the latest chapter
+        percent = 100.0 if lat == 0 or cur >= lat else round(min(100.0, float(cur / lat * 100)), 1)
+    up_to_date = cur is not None and cur >= lat
+    if up_to_date:
+        behind = 0
     return Progress(next_chapter, behind, lat_floor or None, percent,
-                    cur is not None and behind == 0, locked_behind, "simple")
+                    up_to_date, locked_behind, "simple")
 
 
 def resolve_reported(chapter: Optional[str], ambiguous: bool, chapter_list: Optional[str]) -> Optional[str]:

@@ -1,5 +1,6 @@
 """Base scraper interface and shared utilities."""
 import re
+import threading
 from dataclasses import dataclass, field
 from typing import Callable, Optional, List
 from datetime import datetime
@@ -24,6 +25,12 @@ class ScraperResult:
     # read the real list fill these in; the rest leave them empty).
     chapter_list: List[str] = field(default_factory=list)
     locked_list: List[str] = field(default_factory=list)
+    # True when the scraper really knows which chapters are locked, so an
+    # empty locked_list means "none locked" (Wuxiaworld, Flame). Without it an
+    # empty list only means "not known". Since 2.4.0: before, chapters that
+    # turned free stayed counted as locked forever on Wuxiaworld novels
+    # without a full chapter list.
+    locked_known: bool = False
     content_type: str = "novel"      # "novel" or "manga"
     status: str = "ongoing"          # ongoing, completed, hiatus
     genres: List[str] = field(default_factory=list)
@@ -214,43 +221,131 @@ def _launch_browser(p):
     )
 
 
+# One browser for a whole batch (since 2.4.0)
+#
+# Starting a headless browser takes seconds. Code that loads many pages in a
+# row (the startup refresh, a library import) wraps its loop in
+# browser_session(); every browser fetch on that thread then reuses one
+# browser, started the first time a page actually needs it and closed when
+# the batch ends. Outside a session each fetch starts and closes its own, as
+# before. Playwright's sync API is tied to the thread that started it, hence
+# the thread-local.
+
+_session = threading.local()
+
+
+class browser_session:
+    """Context manager: browser fetches on this thread share one browser."""
+
+    def __enter__(self):
+        _session.depth = getattr(_session, "depth", 0) + 1
+        return self
+
+    def __exit__(self, *exc):
+        _session.depth -= 1
+        if _session.depth <= 0:
+            _close_shared_browser()
+        return False
+
+
+def _close_shared_browser():
+    browser = getattr(_session, "browser", None)
+    manager = getattr(_session, "manager", None)
+    _session.browser = None
+    _session.manager = None
+    try:
+        if browser is not None:
+            browser.close()
+    except Exception:
+        pass
+    try:
+        if manager is not None:
+            manager.__exit__(None, None, None)
+    except Exception:
+        pass
+
+
+def _shared_browser():
+    """The session's browser (started on first use), or None outside a session."""
+    if getattr(_session, "depth", 0) <= 0:
+        return None
+    if getattr(_session, "browser", None) is None:
+        from playwright.sync_api import sync_playwright
+        manager = sync_playwright()
+        p = manager.__enter__()
+        try:
+            _session.browser = _launch_browser(p)
+        except BaseException:
+            manager.__exit__(None, None, None)
+            raise
+        _session.manager = manager
+    return _session.browser
+
+
+def _load_in(browser, url, must_contain, json_url, ready):
+    """Load `url` in a fresh context of `browser` (see _browser_fetch)."""
+    from config import REQUEST_TIMEOUT, USER_AGENT
+    context = browser.new_context(user_agent=USER_AGENT)
+    try:
+        page = context.new_page()
+        page.goto(url, wait_until="domcontentloaded", timeout=REQUEST_TIMEOUT * 1000)
+        # Give a bot check up to ~15 s to clear itself
+        for _ in range(15):
+            html = page.content()
+            loaded = not looks_blocked(html) and (must_contain is None or must_contain in html)
+            if loaded and (ready is None or ready(html)):
+                break
+            page.wait_for_timeout(1000)
+        else:
+            # Never became `ready` but did load (e.g. a series with a single chapter):
+            # use what rendered. A page that never got past the bot check is an error.
+            html = page.content()
+            if ready is None or looks_blocked(html) \
+                    or not (must_contain is None or must_contain in html):
+                raise FetchError(f"{url} kept showing a bot check in the browser too")
+        if json_url:
+            return page.evaluate(
+                "async (u) => { const r = await fetch(u, {credentials: 'include'}); return await r.text(); }",
+                json_url,
+            )
+        return html
+    finally:
+        try:
+            context.close()
+        except Exception:
+            pass
+
+
 def _browser_fetch(url: str, must_contain: Optional[str] = None, json_url: Optional[str] = None,
                    ready: Optional[Callable[[str], bool]] = None):
     """Load `url` in headless Chromium. Returns the page HTML, or, when
     `json_url` is given, the text of fetching json_url from inside that page
     (so it carries the same cookies the page earned)."""
-    from config import REQUEST_TIMEOUT, USER_AGENT
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as e:
         raise FetchError(f"Site blocked the request and the browser fallback isn't available ({e})")
 
     try:
+        shared = _shared_browser()
+    except FetchError:
+        raise
+    except Exception:
+        shared = None          # couldn't start one: fall back to a one-off browser below
+    if shared is not None:
+        try:
+            return _load_in(shared, url, must_contain, json_url, ready)
+        except FetchError:
+            raise
+        except Exception as e:
+            _close_shared_browser()      # it may have crashed; the next page starts a new one
+            raise FetchError(f"Browser fallback failed for {url}: {e}")
+
+    try:
         with sync_playwright() as p:
             browser = _launch_browser(p)
             try:
-                page = browser.new_context(user_agent=USER_AGENT).new_page()
-                page.goto(url, wait_until="domcontentloaded", timeout=REQUEST_TIMEOUT * 1000)
-                # Give a bot check up to ~15 s to clear itself
-                for _ in range(15):
-                    html = page.content()
-                    loaded = not looks_blocked(html) and (must_contain is None or must_contain in html)
-                    if loaded and (ready is None or ready(html)):
-                        break
-                    page.wait_for_timeout(1000)
-                else:
-                    # Never became `ready` but did load (e.g. a series with a single chapter):
-                    # use what rendered. A page that never got past the bot check is an error.
-                    html = page.content()
-                    if ready is None or looks_blocked(html) \
-                            or not (must_contain is None or must_contain in html):
-                        raise FetchError(f"{url} kept showing a bot check in the browser too")
-                if json_url:
-                    return page.evaluate(
-                        "async (u) => { const r = await fetch(u, {credentials: 'include'}); return await r.text(); }",
-                        json_url,
-                    )
-                return html
+                return _load_in(browser, url, must_contain, json_url, ready)
             finally:
                 browser.close()
     except FetchError:

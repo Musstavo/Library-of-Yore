@@ -222,6 +222,75 @@ const DETECTORS = {
   },
 };
 
+// Series (novel) pages, for "Add to Library" (since 2.4.0)
+//
+// Each returns { novelTitle, sourceUrl, contentType } on a series page, or
+// null. Chapter pages are handled by DETECTORS above; the popup offers
+// "Add to Library" on either kind of page when the novel isn't in the library.
+
+const SERIES_DETECTORS = {
+  "novelfire.net": () => _seriesByPath(/^\/book\/([^/]+)\/?$/i, "book"),
+  "novelphoenix.com": () => _seriesByPath(/^\/novel\/([^/]+)\/?$/i, "novel"),
+  "wuxiaworld.com": () => _seriesByPath(/^\/novel\/([^/]+)\/?$/i, "novel"),
+  "freewebnovel.com": () => {
+    const m = location.pathname.match(/^\/novel\/([^/]+)\/?$/i) || location.pathname.match(/^\/([^/]+)\.html$/i);
+    if (!m || /^(?:chapter|home|index|history|search|sort|genre|login|register)\b/i.test(m[1])) return null;
+    return { novelTitle: _seriesTitle(m[1]), sourceUrl: `${location.origin}/novel/${m[1]}`, contentType: "novel" };
+  },
+  "flamecomics.xyz": () => {
+    const m = location.pathname.match(/^\/(novel|series)\/(\d+)\/?$/i);
+    if (!m) return null;
+    const kind = m[1].toLowerCase();
+    return {
+      novelTitle: _seriesTitle(""),
+      sourceUrl: `${location.origin}/${kind}/${m[2]}`,
+      contentType: kind === "novel" ? "novel" : "manga",
+    };
+  },
+  "mangafire.to": () => {
+    const segs = location.pathname.split("/").filter(Boolean);
+    if (segs.length !== 2 || !["title", "manga"].includes(segs[0].toLowerCase())) return null;
+    const series = segs[1].toLowerCase();
+    const older = /^(.+)\.([a-z0-9]{2,8})$/.exec(series);
+    const current = !older && /^([a-z0-9]{2,8})-(.+)$/.exec(series);
+    if (!older && !current) return null;
+    const slug = older ? older[1] : current[2];
+    return {
+      novelTitle: _seriesTitle(slug),
+      sourceUrl: `${location.origin}/${older ? "manga" : "title"}/${series}`,
+      contentType: "manga",
+    };
+  },
+};
+
+// Site names that page titles end with ("Shadow Slave - Novel Fire")
+const _SITE_SUFFIX = /\s*[-|\u2013:]\s*(?:novel\s*fire|novel\s*phoenix|free\s*web\s*novel|wuxiaworld|flame\s*comics|mangafire)\b.*$/i;
+
+function _cleanSeriesTitle(t) {
+  return (t || "")
+    .replace(/\s+/g, " ")
+    .replace(_SITE_SUFFIX, "")
+    .replace(/^Read\s+/i, "")
+    .replace(/\s+(?:Novel|Manga)(?:\s+Online(?:\s+Free)?)?\s*$/i, "")
+    .trim();
+}
+
+function _seriesTitle(slug) {
+  const usable = (t) => (t && !/^(?:mangafire|read manga|novel fire)$/i.test(t) ? t : "");
+  return (
+    usable(_cleanSeriesTitle(document.querySelector("h1")?.textContent)) ||
+    usable(_cleanSeriesTitle(_ogTitle())) ||
+    usable(_cleanSeriesTitle(document.title)) ||
+    (slug || "").replace(/-/g, " ")
+  );
+}
+
+function _seriesByPath(re, prefix) {
+  const m = location.pathname.match(re);
+  if (!m || /^chapters?$/i.test(m[1])) return null;
+  return { novelTitle: _seriesTitle(m[1]), sourceUrl: `${location.origin}/${prefix}/${m[1]}`, contentType: "novel" };
+}
+
 // Helpers
 
 function _ogTitle() {
@@ -284,6 +353,16 @@ function detect() {
   }
 }
 
+function detectSeries() {
+  const detector = SERIES_DETECTORS[_hostname()];
+  if (!detector) return null;
+  try {
+    return detector();
+  } catch (e) {
+    return null;
+  }
+}
+
 // Report the chapter now, and again whenever the page changes chapter without
 // a full reload (Flame's Previous/Next buttons, other single-page sites):
 // the content script itself only runs once per page load.
@@ -336,6 +415,6 @@ if (_hostname() === "mangafire.to") setInterval(scheduleReport, 1500);
 // Also listen for popup asking for a re-check
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg.type === "PING_CONTENT") {
-    sendResponse({ info: detect(), url: location.href, debug: _debug });
+    sendResponse({ info: detect(), series: detectSeries(), url: location.href, debug: _debug });
   }
 });

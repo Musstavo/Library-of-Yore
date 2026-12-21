@@ -62,6 +62,11 @@ python -m PyInstaller ^
     --hidden-import scrapers.flamecomics ^
     --hidden-import scrapers.mangafire ^
     --hidden-import utils.chapters ^
+    --hidden-import utils.matching ^
+    --hidden-import utils.importing ^
+    --hidden-import utils.exporting ^
+    --hidden-import utils.updates ^
+    --hidden-import ui.import_dialog ^
     --hidden-import database.connection ^
     --hidden-import database.models ^
     --hidden-import database.legacy_mongo ^

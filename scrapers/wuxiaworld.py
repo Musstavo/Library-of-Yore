@@ -15,8 +15,10 @@ whose key starts with "novel" holds the novel:
 Numbers are units + nanos/1e9. Most novels number chapters 1, 2, 3 ... and
 the book ranges then add up to the full chapter list. Some older novels use
 book.chapter numbers instead (Coiling Dragon's latest is 21.044, i.e. book 21
-chapter 44, from a URL like cd-book-21-chapter-44); those get no list and use
-simple mode, and the browser extension reads such URLs as 21.044 too.
+chapter 44, from a URL like cd-book-21-chapter-44). Their book groups run
+from N to a placeholder such as N.1 with the real count in counts.total, so
+book N holds N.001 .. N.{total}; since 2.4.0 that becomes their chapter list
+(list mode). The browser extension reads such URLs as 21.044 too.
 """
 import json
 import re
@@ -70,6 +72,35 @@ def novel_item(state: dict) -> Optional[dict]:
     return None
 
 
+def _book_chapter_list(groups):
+    """Chapter list for novels numbered book.chapter (Coiling Dragon: book 21
+    chapter 44 is 21.044). Their groups run from N.000 to a placeholder such
+    as N.1, and counts.total is the number of chapters in book N, so book N
+    holds N.001 .. N.{total}. Returns (chapters, locked) or None when the
+    groups don't have exactly that shape. Before 2.4.0 these novels got no
+    list, and simple mode rounded 21.040 and 21.044 down to the same 21."""
+    if not groups:
+        return None
+    result, locked = [], []
+    for g in groups:
+        start = _number(g.get("fromChapterNumber"))
+        end = _number(g.get("toChapterNumber"))
+        counts = g.get("counts") or {}
+        total = int(counts.get("total") or 0)
+        advance = int(counts.get("advance") or 0)
+        if start is None or end is None or total <= 0 or total > 999:
+            return None
+        if start != start.to_integral_value() or end == end.to_integral_value() \
+                or end.to_integral_value(rounding="ROUND_FLOOR") != start:
+            return None
+        book = int(start)
+        numbers = [f"{book}.{n:03d}" for n in range(1, total + 1)]
+        result.extend(numbers)
+        if advance:
+            locked.extend(numbers[-advance:])
+    return result, locked
+
+
 def chapter_data(item: dict):
     """(latest, chapter_list, locked_list) from item.chapterInfo. The list is
     only returned when every book range is whole-numbered and its size
@@ -77,6 +108,15 @@ def chapter_data(item: dict):
     info = item.get("chapterInfo") or {}
     latest = _number((info.get("latestChapter") or {}).get("number"))
     groups = info.get("chapterGroups") or []
+
+    book_list = _book_chapter_list(groups)
+    if book_list is not None:
+        chapter_list, locked = book_list
+        normalized, trusted = chapters.normalize_list(chapter_list)
+        if trusted and normalized:
+            last = chapters.key(normalized[-1])
+            latest = max(latest, last) if latest is not None else last
+            return chapters.parse_chapter(latest), normalized, chapters.normalize_list(locked)[0]
 
     chapter_list, locked, consistent = [], [], bool(groups)
     for index, g in enumerate(groups):
@@ -173,6 +213,7 @@ class WuxiaworldScraper(BaseScraper):
         tags = [str(t).strip().lower() for t in (item.get("tags") or [])]
         result.status = next((_STATUS_TAGS[t] for t in tags if t in _STATUS_TAGS), "")
         result.latest_chapter, result.chapter_list, result.locked_list = chapter_data(item)
+        result.locked_known = True     # chapterGroups[].counts.advance is authoritative
         return result
 
     def _parse_soup(self, soup, result: ScraperResult) -> ScraperResult:

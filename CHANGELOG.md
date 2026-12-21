@@ -2,6 +2,46 @@
 
 All notable changes to Library of Yore.
 
+## [2.4.0] - 2026-12-21
+
+Import and export, adding novels from the browser extension, a new-version check, and fixes for eleven bugs.
+
+### Added
+- **Import a library** (**File -> Import Library…**, `Ctrl+I`, or the new **Import** button) from CSV, JSON, XML or TXT. Understood formats, recognised by their content:
+  - Library of Yore's own export (every field).
+  - **NovelPhoenix's library export** (JSON, CSV, XML: id, title, status, favorite, notes). Novelfire runs the same template; a file of the same shape named after Novelfire is looked up there. "favorite" is not imported.
+  - **MangaFire's export**: CSV (title, chapter, folder, MyAnimeList/AniList/MangaUpdates links), XML in MyAnimeList's format, and TXT ("### Reading" sections). The CSV is the most complete. A MyAnimeList export is read the same way.
+  - Any other list with a title column; common column names (url, link, author, chapter, status, notes, rating, genres) are recognised.
+- **Import preview.** Every entry shows what will happen: new (ticked), same title already in the library (not ticked), same series with further progress (an update that only moves progress forward), or nothing to do. Statuses are translated (Reading -> Ongoing, Plan to Read -> Planned, On-Hold -> Hiatus); "Unknown" is left for the next refresh.
+- **Links found after importing.** Site exports carry titles but no links, so each title is looked up in the background (NovelPhoenix/Novelfire: the page made from the title, then the site's search; MangaFire: its `/browse` search). A page is used only if its title matches exactly; anything not found is listed for a manual link. Covers, latest chapters and details are filled in at the same time, with a progress window and a Stop button.
+- **A copy of the library before every import**, in `backups\library-before-import-<date>.json`.
+- **Export to CSV, JSON or XML** alongside Excel (**File -> Export Library…**). These keep every field and can be imported again on another PC; covers are re-downloaded.
+- **Add to Library from the browser extension.** On a series page or a chapter page that isn't in your library, the popup's **Add to Library** creates the entry at once (with the chapter you're on) and the app fetches its cover and chapters in the background. A same-title entry from another site needs a second click (**Add anyway**); the same series is never added twice. New local API endpoint: `POST /add`.
+- **New-version check.** Once a day the app asks GitHub for the latest release and offers **Download** (opens the release page), **Skip This Version** or **Later**; **Help -> Check for Updates…** checks now; **Help -> Check for Updates Automatically** turns it off. When the app is hidden in the tray, a tray notification appears instead and the question waits for the window.
+- **Extension/app version warning** in the popup when the two differ.
+- **Check for new chapters while the app runs:** every 6 hours, plus **View -> Check for New Chapters** (`Ctrl+Shift+R`).
+- One headless browser is reused for a whole refresh or import instead of one per page, which makes sites that need it (MangaFire) much quicker to work through.
+
+### Fixed
+- **Saving the Edit dialog no longer undoes progress made while it was open.** It used to write back everything it had loaded, so a chapter the extension recorded (or new chapters the refresh found) in the meantime was lost. Save now applies only the fields you changed, on top of what is stored at that moment.
+- **Wuxiaworld novels numbered book.chapter (Coiling Dragon's 21.044) show real progress.** They had no chapter list, so 21.040 and 21.044 both rounded to 21: "Up to date" with four chapters unread, +1 jumping to chapter 22, and "chapters behind" counting books. Their chapter list is now built from the site's book groups.
+- **Decimal latest chapters are compared exactly** (MangaFire's 7.1 of 7.2 is one behind, not up to date), and +1 never steps past the latest chapter.
+- **The same series can't be added twice** (Add dialog, import, extension). Before, the second copy never received progress from the extension. For duplicates left by older versions, the most recently read copy now gets the progress.
+- **The extension popup shows the tab you're on.** It used to show, and sync, whichever tab had reported last. The toolbar badge is per tab too.
+- **Chapters that stop being locked are no longer counted as locked** on Wuxiaworld novels without a full chapter list.
+- **Excel export: text starting with "=" stays text.** A note such as "=reread from vol 3" was saved as a broken formula.
+- **New chapters are picked up while the app runs** (see Added). Before, a library sitting in the tray for days only refreshed at launch, and a refresh at Windows sign-in, before the network was up, reached nothing and wasn't retried.
+- **The local API refuses requests for any host but this machine.** A web page could point its own domain at 127.0.0.1 (DNS rebinding) and then read the library and change progress, because the browser treated the API as that page's own origin.
+- **One stalled connection no longer freezes the API.** It now serves requests in parallel with a timeout per connection, and rejects a negative Content-Length (which made it wait for data forever).
+- **+1 is disabled (and greyed out) at the site's latest chapter.** It used to move progress past it, so reading the real next chapter later counted as "not newer".
+- **Starting a new version while an older one runs in the tray now says so.** The new copy used to bring the old window forward and quit, so an upgrade seemed to do nothing (and the extension kept talking to the old version). It now names the running version and asks you to quit it from the tray first. The installer also closes a running copy before replacing its files.
+- **The extension explains an app that's too old** for Add to Library, instead of showing "Not found".
+
+### Changed
+- URL and title matching moved to `utils/matching.py`, shared by the extension API, the Add dialog and the importer.
+- The toolbar's **Export Excel** button is now **Export**, with an **Import** button beside it.
+- Version bumped to 2.4.0 everywhere (app, extension manifest, installer, README, manual and changelog).
+
 ## [2.3.2] - 2026-11-16
 
 A MangaFire correctness and cleanup release.

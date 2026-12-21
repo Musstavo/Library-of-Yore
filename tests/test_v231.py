@@ -91,7 +91,7 @@ def test_api_start_reports_port_in_use(monkeypatch):
     def boom(*args, **kwargs):
         raise OSError("address already in use")
 
-    monkeypatch.setattr(api, "HTTPServer", boom)
+    monkeypatch.setattr(api, "ThreadingHTTPServer", boom)
     with pytest.raises(OSError):
         api.start()
 
