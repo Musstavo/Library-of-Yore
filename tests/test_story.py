@@ -53,7 +53,8 @@ def test_everything_is_kept_in_the_folder(tmp_path):
     assert not store.exists()
     store.save_text("2.5", "Chapter 2 - 2: Rain", [block("The <i>lamp</i> burned."), {"kind": "rule", "text": ""}])
     store.save_notes("2.5", {"summary": "It rained.", "characters": []})
-    store.save_part(["1", "25"], "A lot happened.", [{"chapter": "2", "what": "x"}])
+    store.save_part(["1", "25"], "A lot happened.")
+    store.save_moments(["1", "25"], [{"chapter": "2", "what": "x"}])
     store.save_section(["1", "25"], "Everything.")
     store.save_whole(["1", "25"], "Now.")
     store.change_setting("model", "m")
@@ -61,11 +62,12 @@ def test_everything_is_kept_in_the_folder(tmp_path):
     assert again.exists() and again.has_text("2.5") and not again.has_text("3")
     assert again.text("2.5") == {"heading": "Chapter 2: Rain", "paragraphs": ["The lamp burned."]}
     assert again.notes["2.5"]["summary"] == "It rained."
-    assert again.parts["1-25"]["recap"] == "A lot happened."
+    assert again.parts == {"1-25": "A lot happened."}
+    assert again.big_moments == {"1-25": [{"chapter": "2", "what": "x"}]}
     recap = again.long_recap("26")
     assert recap == [("Chapters 1 to 25", "Everything."), ("How things stood after chapter 25", "Now.")]
     again.forget_recaps()
-    assert not again.parts and not again.sections and not again.whole and again.notes
+    assert not again.parts and not again.big_moments and not again.sections and not again.whole and again.notes
     assert again.settings == {"model": "m"}
     again.forget_notes()
     again = story.StoryStore(tmp_path / "n1")
@@ -122,23 +124,63 @@ def test_what_characters_learned_reaches_the_recaps(tmp_path):
     store = make_store(tmp_path, {"1": [("Mira", "tells Tomas her hidden name")], "30": [("Mira", "waits")]})
     question = story.part_request("m", chapters_from(1, 25), store)["messages"][1]["content"]
     assert "- Mira: tells Tomas her hidden name" in question
-    store.save_part(chapters_from(1, 25), "Recap.", [{"chapter": "1", "what": "Tomas knows the name"}])
+    store.save_part(chapters_from(1, 25), "Recap.")
+    store.save_moments(chapters_from(1, 25), [{"chapter": "1", "what": "Tomas knows the name"}])
+    question = story.part_request("m", chapters_from(1, 25), store)["messages"][1]["content"]
+    assert "- Tomas knows the name" in question
     question = story.section_request("m", chapters_from(1, 30), store)["messages"][1]["content"]
     assert "Recap." in question and "- Tomas knows the name" in question and "- Mira: waits" in question
     assert store.moments(chapters_from(1, 24)) == []       # not before the whole part is read
     assert len(store.moments(chapters_from(1, 30))) == 1
 
 
-def test_moments_are_checked():
-    answer = json.dumps({"moments": [
-        {"chapter": "Chapter 3", "what": " She  dies. "}, {"chapter": 2, "what": "He knows."},
-        {"chapter": "99", "what": "later"}, {"chapter": "", "what": "x"}, {"chapter": "1", "what": ""}, "broken"],
-        "paragraphs": ["a"]})
-    assert story.read_moments(answer, ["1", "2", "3"]) == [
-        {"chapter": "2", "what": "He knows."}, {"chapter": "3", "what": "She dies."}]
-    assert story.read_moments("{", ["1"]) == []
-    cut = '{"moments": [{"chapter": "1", "what": "She dies."}], "paragraphs": ["It rained. Th'
-    assert story.read_recap_answer(cut) == "It rained."
+def test_moments_are_read_from_lines():
+    answer = """Here are the moments:
+
+    3: Mira  dies at the gate.
+    - **Chapter 2**: Tomas learns her hidden name.
+    1. Chapter 4: Harrow betrays them all.
+    5 - Kestrel makes a promise.
+    99: That is much later.
+    2: no.
+    Nothing else."""
+    assert story.read_moments(answer, chapters_from(1, 5)) == [
+        {"chapter": "2", "what": "Tomas learns her hidden name."}, {"chapter": "3", "what": "Mira dies at the gate."},
+        {"chapter": "4", "what": "Harrow betrays them all."}, {"chapter": "5", "what": "Kestrel makes a promise."}]
+    assert story.read_moments("", ["1"]) == []
+
+
+def test_recaps_are_read_from_plain_text():
+    answer = """<think>hm</think>Here is the recap:
+
+    ## Chapters 1 to 25
+
+    **Mira** came
+    to the city.
+
+    She said "go."
+
+    It ended. And then the"""
+    assert story.read_recap_answer(answer) == "Mira came to the city.\n\nShe said \"go.\"\n\nIt ended."
+    odd = '{"recap": [{"title": "Rain.", "text": "It rained."}, "It stopped."]}'
+    assert story.read_recap_answer(odd) == "Rain.\n\nIt rained.\n\nIt stopped."
+
+
+def test_other_shapes_of_notes_are_understood():
+    text = {"heading": "", "paragraphs": ["Mira met Tomas."]}
+    expected = [{"name": "Mira", "what": "waits"}, {"name": "Tomas", "what": "leaves"}]
+    for characters in ({"Mira": "waits", "Tomas": "leaves"},
+                       [{"name": "Mira", "action": "waits"}, {"name": "Tomas", "description": ["leaves"]}]):
+        answer = "```json\n" + json.dumps({"summary": "Rain.", "characters": characters}) + "\n```"
+        assert story.read_chapter_answer(answer, text)["characters"] == expected
+
+
+def test_blank_notes_are_forgotten(tmp_path):
+    store = make_store(tmp_path, {"1": []})
+    store.save_notes("2", {"summary": "", "characters": []})
+    store.forget_blank_notes()
+    assert list(store.notes) == ["1"]
+    assert list(story.StoryStore(tmp_path / "n1").notes) == ["1"]
 
 
 def test_a_broken_file_is_ignored(tmp_path):
@@ -200,7 +242,7 @@ def test_answers_are_checked():
         assert story.read_chapter_answer(bad, text) is None
     assert story.read_recap_answer('{"recap": " Yes. "}') == "Yes."
     assert story.read_recap_answer("no") == ""
-    assert story.read_recap_answer('<think>{a}</think>Here:\n```json\n{"recap": "It\nrained."}\n```') == "It\nrained."
+    assert story.read_recap_answer('<think>{a}</think>Here:\n```json\n{"recap": "It\nrained."}\n```') == "It rained."
 
 
 def test_a_recap_that_was_cut_off_is_still_used():
@@ -224,6 +266,7 @@ class FakeOllama(BaseHTTPRequestHandler):
     knows_think = True
     bad_answers = 0
     bad_recaps = 0
+    refuses = None
 
     def answer(self, code, data):
         data = json.dumps(data).encode()
@@ -243,10 +286,14 @@ class FakeOllama(BaseHTTPRequestHandler):
         question = body["messages"][1]["content"]
         self.questions.append(question)
         if "characters:" not in question:
-            content = json.dumps({"paragraphs": [f"Recap {len(self.questions)}"]})
+            content = f"Recap {len(self.questions)}."
+            if "one moment per line" in question:
+                content = "1: Mira learns a secret.\n30: Mira dies at last."
+            if self.refuses is not None and self.refuses in question:
+                content = "Sorry"
             if type(self).bad_recaps > 0:
                 type(self).bad_recaps -= 1
-                content = "Sorry"
+                content = "Sorry"   # no full sentence
         elif type(self).bad_answers > 0:
             type(self).bad_answers -= 1
             content = "{cut off"
@@ -268,6 +315,7 @@ def worker(tmp_path, monkeypatch):
     FakeOllama.knows_think = True
     FakeOllama.bad_answers = 0
     FakeOllama.bad_recaps = 0
+    FakeOllama.refuses = None
     server = ThreadingHTTPServer(("127.0.0.1", 0), FakeOllama)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     monkeypatch.setattr(module, "OLLAMA", f"http://127.0.0.1:{server.server_address[1]}")
@@ -316,8 +364,8 @@ def test_worker_does_every_chapter_once(worker):
     assert wait_until(lambda: not worker.running)
     assert worker.message == ""
     assert worker.counts() == (4, 4, 4)
-    assert worker.store.sections == {"1-4": "Recap 5"}
-    assert worker.store.whole["now"] == "Recap 6"
+    assert worker.store.sections == {"1-4": "Recap 5."}
+    assert worker.store.whole["now"] == "Recap 6."
     assert worker.store.whole["until"] == "4"
     assert "Characters the reader has met: Mira." in FakeOllama.questions[1]
     assert "Mira waits, 2." in FakeOllama.questions[1]
@@ -372,8 +420,8 @@ def test_a_failed_recap_is_tried_again(worker):
     FakeOllama.bad_recaps = 2
     worker.start(["1", "2", "3", "4"])
     assert wait_until(lambda: not worker.running)
-    assert worker.store.sections == {"1-4": "Recap 3"}
-    assert worker.store.whole["now"] == "Recap 4"
+    assert worker.store.sections == {"1-4": "Recap 3."}
+    assert worker.store.whole["now"] == "Recap 4."
     assert worker.message == ""
 
 
@@ -383,16 +431,19 @@ def test_one_failed_part_does_not_stop_the_rest(worker):
         chapters.append(str(number))
         worker.store.save_text(str(number), "", [block("Mira waits.")])
         worker.store.save_notes(str(number), {"summary": f"Day {number}. More.", "characters": []})
-    FakeOllama.bad_recaps = 3
+    FakeOllama.refuses = "Chapter 1: Day 1."     # the moments and the recap of the first part
     worker.start(chapters)
     assert wait_until(lambda: not worker.running)
     assert list(worker.store.parts) == ["26-50"]
+    assert worker.store.big_moments == {"26-50": [{"chapter": "30", "what": "Mira dies at last."}]}
     assert worker.store.whole["until"] == "52"
     assert "Day 1. Day 2." in FakeOllama.questions[-2]     # in place of the missing recap
     assert "didn't work out" in worker.message
+    FakeOllama.refuses = None
     worker.start(chapters)
     assert wait_until(lambda: not worker.running)
     assert sorted(worker.store.parts) == ["1-25", "26-50"]
+    assert sorted(worker.store.big_moments) == ["1-25", "26-50"]
     assert worker.message == ""
 
 

@@ -18,6 +18,7 @@ from utils import listening
 PART_SIZE = 25           # chapters in one part of the recap
 SECTION_SIZE = 100       # chapters in one section of the long recap
 RECAP_VERSION = 2        # recaps written in an older way are written again
+MOST_MOMENTS = 12        # in one part
 WHOLE_AFTER = 10         # new chapters before the end of the long recap is written again
 MAX_PEOPLE = 20          # per chapter
 CAST_SIZE = 40           # names the model is reminded of
@@ -45,6 +46,7 @@ SYSTEM = (
     "Use only the text you are given. Never add anything you know about this novel from elsewhere, "
     "and never hint at what happens later. Write plain English in the past tense."
 )
+ONLY_TEXT = "Write only the paragraphs, with an empty line between them: no title, no list and no JSON."
 CHAPTER_FORMAT = {
     "type": "object",
     "properties": {
@@ -60,32 +62,6 @@ CHAPTER_FORMAT = {
     },
     "required": ["summary", "characters"],
 }
-
-
-def _recap_format(least: int, most: int) -> dict:
-    """The number of paragraphs decides the length better than asking for it."""
-    return {
-        "type": "object",
-        "properties": {
-            "paragraphs": {"type": "array", "items": {"type": "string"}, "minItems": least, "maxItems": most},
-        },
-        "required": ["paragraphs"],
-    }
-
-
-def _part_format() -> dict:
-    """The moments come first, so that they are in mind when the text is written."""
-    moment = {
-        "type": "object",
-        "properties": {"chapter": {"type": "string"}, "what": {"type": "string"}},
-        "required": ["chapter", "what"],
-    }
-    text = _recap_format(3, 5)["properties"]["paragraphs"]
-    return {
-        "type": "object",
-        "properties": {"moments": {"type": "array", "items": moment, "maxItems": 12}, "paragraphs": text},
-        "required": ["moments", "paragraphs"],
-    }
 
 
 # Chapters
@@ -133,7 +109,8 @@ class StoryStore:
         self.folder = Path(folder)
         self.texts = {}      # chapter -> paragraphs, read when first needed
         self.notes = {}      # chapter -> {"summary", "characters"}
-        self.parts = {}      # "1-25" -> {"recap", "moments"}
+        self.parts = {}      # "1-25" -> recap
+        self.big_moments = {}   # "1-25" -> [{"chapter", "what"}]
         self.sections = {}   # "1-100" -> recap
         for file in (self.folder / "notes").glob("*.json"):
             data = _read(file)
@@ -142,7 +119,11 @@ class StoryStore:
         for file in (self.folder / "parts").glob("*.json"):
             data = _read(file)
             if isinstance(data.get("recap"), str) and data.get("version") == RECAP_VERSION:
-                self.parts[file.stem] = data
+                self.parts[file.stem] = data["recap"]
+        for file in (self.folder / "moments").glob("*.json"):
+            data = _read(file)
+            if data.get("moments"):
+                self.big_moments[file.stem] = data["moments"]
         for file in (self.folder / "sections").glob("*.json"):
             data = _read(file)
             if isinstance(data.get("recap"), str) and data.get("version") == RECAP_VERSION:
@@ -183,11 +164,22 @@ class StoryStore:
         _write(self._file("notes", chapter), notes)
         self.notes[chapter] = notes
 
-    def save_part(self, chapters: List[str], recap: str, moments: List[dict]):
+    def save_part(self, chapters: List[str], recap: str):
         name = part_name(chapters)
-        data = {"version": RECAP_VERSION, "recap": recap, "moments": moments}
-        _write(self._file("parts", name), data)
-        self.parts[name] = data
+        _write(self._file("parts", name), {"version": RECAP_VERSION, "recap": recap})
+        self.parts[name] = recap
+
+    def save_moments(self, chapters: List[str], moments: List[dict]):
+        name = part_name(chapters)
+        _write(self._file("moments", name), {"moments": moments})
+        self.big_moments[name] = moments
+
+    def forget_blank_notes(self):
+        """Chapters the model had no usable answer for. They are tried again."""
+        for chapter in list(self.notes):
+            if not self.notes[chapter]["summary"]:
+                del self.notes[chapter]
+                self._file("notes", chapter).unlink(missing_ok=True)
 
     def save_section(self, chapters: List[str], recap: str):
         name = part_name(chapters)
@@ -243,7 +235,7 @@ class StoryStore:
         """The big moments of these chapters, in order."""
         found = []
         for part in parts_of(chapters):
-            found.extend(self.parts.get(part_name(part), {}).get("moments") or [])
+            found.extend(self.big_moments.get(part_name(part), []))
         return found
 
     def change_setting(self, name: str, value):
@@ -259,11 +251,12 @@ class StoryStore:
 
     def forget_recaps(self):
         """Drop the recaps, but not the notes they are made from."""
-        for name in ("parts", "sections"):
+        for name in ("parts", "moments", "sections"):
             for file in (self.folder / name).glob("*.json"):
                 file.unlink(missing_ok=True)
         (self.folder / "whole.json").unlink(missing_ok=True)
         self.parts = {}
+        self.big_moments = {}
         self.sections = {}
         self.whole = {}
 
@@ -462,19 +455,23 @@ def pick_model(installed: List[str], wanted: str) -> str:
     return installed[0] if installed else ""
 
 
-def _request(model: str, question: str, answer_format: dict, longest: int = 1800) -> dict:
+def _request(model: str, question: str, longest: int, answer_format: Optional[dict] = None) -> dict:
+    """The format is only a help. Ollama ignores it for some models, so the
+    question has to say it too, and the answer is read with care."""
     # Roughly three and a half letters are a token
     size = 8192
     if len(question) / 3.5 + longest > 7800:
         size = 16384
-    return {
+    request = {
         "model": model,
         "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": question}],
-        "format": answer_format,
         "stream": False,
         "think": False,
         "options": {"temperature": 0.2, "num_ctx": size, "num_predict": longest},
     }
+    if answer_format is not None:
+        request["format"] = answer_format
+    return request
 
 
 def chapter_request(model: str, chapter: str, text: dict, people: List[Person]) -> dict:
@@ -496,8 +493,10 @@ def chapter_request(model: str, chapter: str, text: dict, people: List[Person]) 
         "a promise, or a new power, and say who learns of it.\n"
         "characters: each character with a name who matters in this chapter. name: only their name. "
         "what: one sentence with what they do, or what the reader learns about them, here. "
-        "Leave out people without a name, places and groups.")
-    return _request(model, question, CHAPTER_FORMAT)
+        "Leave out people without a name, places and groups.\n"
+        'Answer only with JSON in this form: '
+        '{"summary": "...", "characters": [{"name": "...", "what": "..."}, {"name": "...", "what": "..."}]}')
+    return _request(model, question, 1800, CHAPTER_FORMAT)
 
 
 def _notes_text(store: StoryStore, chapters: List[str]) -> str:
@@ -513,17 +512,36 @@ def _notes_text(store: StoryStore, chapters: List[str]) -> str:
     return text
 
 
-def part_request(model: str, chapters: List[str], store: StoryStore) -> dict:
+def moments_request(model: str, chapters: List[str], store: StoryStore) -> dict:
     question = "These are notes on some chapters of a novel, in order:\n\n" + _notes_text(store, chapters)
     question += (
-        "\nNow write as JSON:\n"
-        "moments: the moments in these chapters that a reader must not have forgotten later, in order. Above all "
-        "secrets that are told or discovered and who knows them now, true or hidden names, deaths, betrayals, "
-        "promises and debts, new powers and important objects, and people who become friends or enemies. "
-        "chapter: only its number. what: one sentence that names everyone involved.\n"
-        "paragraphs: a recap of these chapters in 3 to 5 paragraphs, 300 to 400 words together. Tell it as a story, "
-        "with the reasons why things happen, and not chapter by chapter. All of the moments above must be in it.")
-    return _request(model, question, _part_format(), 3500)
+        f"\nList the {MOST_MOMENTS - 4} to {MOST_MOMENTS} moments in these chapters that a reader must not have "
+        "forgotten later. Above all secrets that are told or discovered and who knows them now, true or hidden "
+        "names and who learns them, deaths, betrayals, promises and debts, new powers and important objects, and "
+        "people who become friends or enemies.\n"
+        "Write one moment per line, in order, and nothing else. Start each line with the number of the chapter and "
+        "a colon, then one full sentence that names everyone involved. Like this:\n"
+        f"{chapters[0]}: Someone finds out something about someone else.")
+    return _request(model, question, 1500)
+
+
+def part_request(model: str, chapters: List[str], store: StoryStore) -> dict:
+    question = "These are notes on some chapters of a novel, in order:\n\n" + _notes_text(store, chapters)
+    question += _must_mention(store, chapters)
+    question += (
+        "\nWrite a recap of these chapters in 3 to 5 paragraphs, 300 to 400 words together. Tell it as a story, "
+        "with the reasons why things happen, and not chapter by chapter. " + ONLY_TEXT)
+    return _request(model, question, 2500)
+
+
+def _must_mention(store: StoryStore, chapters: List[str]) -> str:
+    moments = store.big_moments.get(part_name(chapters))
+    if not moments:
+        return ""
+    text = "\nThese moments must be mentioned:\n"
+    for moment in moments:
+        text += f"- {moment['what']}\n"
+    return text
 
 
 def section_request(model: str, chapters: List[str], store: StoryStore) -> dict:
@@ -531,22 +549,17 @@ def section_request(model: str, chapters: List[str], store: StoryStore) -> dict:
     rest = list(chapters)
     for part in parts_of(chapters):
         rest = rest[len(part):]
-        data = store.parts.get(part_name(part))
+        recap = store.parts.get(part_name(part))
         question += f"Chapters {part[0]} to {part[-1]}:\n"
-        if data is None:
-            question += shortened(store, part) + "\n\n"
-            continue
-        question += data["recap"] + "\nMust be mentioned:\n"
-        for moment in data["moments"]:
-            question += f"- {moment['what']}\n"
-        question += "\n"
+        question += (recap or shortened(store, part)) + "\n" + _must_mention(store, part) + "\n"
     question += _notes_text(store, rest)
     question += (
-        "\nWrite as JSON one recap of this whole stretch, in 4 to 6 paragraphs and 400 to 600 words together, for "
+        "\nWrite one recap of this whole stretch, in 4 to 6 paragraphs and 400 to 600 words together, for "
         "someone who read it years ago. Tell it as a story that makes sense by itself: who is involved, what they "
         "want, what happens and why. Secrets, true or hidden names and who knows them, deaths, betrayals and "
-        "changes between people must be in it. Leave out small fights and travel. Don't mention chapter numbers.")
-    return _request(model, question, _recap_format(4, 6), 3500)
+        "changes between people must be in it. Leave out small fights and travel. Don't mention chapter numbers. "
+        + ONLY_TEXT)
+    return _request(model, question, 3500)
 
 
 def now_request(model: str, chapters: List[str], store: StoryStore) -> dict:
@@ -555,10 +568,10 @@ def now_request(model: str, chapters: List[str], store: StoryStore) -> dict:
     question += store.sections.get(part_name(sections_of(chapters)[-1]), "") + "\n\n"
     question += "The last chapters:\n" + _notes_text(store, chapters[-10:])
     question += (
-        "\nWrite as JSON how things stand right after the last chapter, in 2 or 3 paragraphs and at most 250 words: "
+        "\nWrite how things stand right after the last chapter, in 2 or 3 paragraphs and at most 250 words: "
         "where the main characters are, what they are about to do, how they stand to each other, who knows which "
-        "secret, and which questions are still open.")
-    return _request(model, question, _recap_format(2, 3), 2000)
+        "secret, and which questions are still open. " + ONLY_TEXT)
+    return _request(model, question, 2000)
 
 
 def read_chapter_answer(answer: str, text: dict) -> Optional[dict]:
@@ -573,11 +586,17 @@ def read_chapter_answer(answer: str, text: dict) -> Optional[dict]:
         chapter_words.update(_key_words(paragraph))
     people = []
     used = set()
-    for person in data.get("characters") or []:
+    characters = data.get("characters") or []
+    if isinstance(characters, dict):
+        people_found = []
+        for name, what in characters.items():
+            people_found.append({"name": name, "what": what})
+        characters = people_found
+    for person in characters:
         if not isinstance(person, dict):
             continue
         name = re.sub(r"\s+", " ", str(person.get("name") or "")).strip(" .,\"'")
-        what = re.sub(r"\s+", " ", str(person.get("what") or "")).strip()
+        what = re.sub(r"\s+", " ", _what(person)).strip()
         words = _key_words(name)
         if not what or not words or name.casefold() in used or not name[0].isupper():
             continue
@@ -590,34 +609,69 @@ def read_chapter_answer(answer: str, text: dict) -> Optional[dict]:
     return {"summary": summary.strip(), "characters": people}
 
 
+def _what(person: dict) -> str:
+    """Under "what", or under another name the model came up with."""
+    texts = _texts(person.get("what"))
+    if not texts:
+        for key, value in person.items():
+            if key != "name":
+                texts.extend(_texts(value))
+    return " ".join(texts)
+
+
 def read_recap_answer(answer: str) -> str:
-    """The recap, even from an answer that was cut off in the middle."""
-    data = _load(answer)
-    pieces = data.get("paragraphs") or data.get("recap") or []
-    if isinstance(pieces, str):
-        pieces = [pieces]
-    if not pieces:
-        pieces = _cut_off_pieces(answer)
+    """The recap in paragraphs. Models are asked for plain text, but some give
+    JSON anyway, or an answer that is cut off in the middle."""
+    answer = answer[answer.rfind("</think>") + 1:].removeprefix("/think>").strip()
+    if re.search(r'[{\[]\s*"', answer) is None:
+        pieces = re.split(r"\n\s*\n", answer)
+    else:
+        data = _load(answer)
+        pieces = _texts(data.get("paragraphs") or data.get("recap")) or _cut_off_pieces(answer)
     paragraphs = []
     for piece in pieces:
-        piece = str(piece).strip()
-        if piece and piece not in paragraphs:
+        piece = " ".join(piece.replace("**", "").split())
+        # Titles, and remarks such as "Here is the recap:"
+        if piece.startswith("#") or piece.endswith(":") or not re.search(r"[.!?\u2026\"\u201d')]$", piece):
+            piece = _full_sentences(piece)
+        if piece and not piece.startswith("#") and piece not in paragraphs:
             paragraphs.append(piece)
     return "\n\n".join(paragraphs)
 
 
+def _full_sentences(text: str) -> str:
+    return text[:max(text.rfind("."), text.rfind("!"), text.rfind("?")) + 1]
+
+
+def _texts(value) -> List[str]:
+    """All texts in a piece of JSON, whatever its shape."""
+    if isinstance(value, str):
+        return [value]
+    texts = []
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, list):
+        for each in value:
+            texts.extend(_texts(each))
+    return texts
+
+
 def read_moments(answer: str, chapters: List[str]) -> List[dict]:
-    """The moments from the model's answer that belong to one of the chapters."""
+    """The moments that belong to one of the chapters, from lines like
+    "12: She dies." with whatever a model puts around the number."""
     moments = []
-    for moment in _load(answer).get("moments") or []:
-        if not isinstance(moment, dict):
+    for line in answer[answer.rfind("</think>") + 1:].splitlines():
+        line = line.replace("**", "").strip()
+        match = re.match(r"(?:[-*\u2022]\s*)?(?:\d+[.)]\s+(?=ch|\d))?(?:chapter|ch\.?)?\s*"
+                         r"(\d+(?:\.\d+)?)\s*[:.)\u2013\u2014-]+\s*(.+)", line, re.IGNORECASE)
+        if match is None or match.group(1) not in chapters:
             continue
-        number = re.search(r"\d+(?:\.\d+)?", str(moment.get("chapter") or ""))
-        what = " ".join(str(moment.get("what") or "").split())
-        if number and number.group() in chapters and what:
-            moments.append({"chapter": number.group(), "what": what})
+        what = " ".join(match.group(2).split())
+        moment = {"chapter": match.group(1), "what": what}
+        if len(what.split()) >= 3 and moment not in moments:
+            moments.append(moment)
     moments.sort(key=lambda moment: ch.key(moment["chapter"]))
-    return moments
+    return moments[:MOST_MOMENTS + 4]
 
 
 def _cut_off_pieces(answer: str) -> List[str]:
@@ -635,7 +689,7 @@ def _cut_off_pieces(answer: str) -> List[str]:
             continue
         if not match.group(2):
             # The last one has no end, so stop after its last full sentence
-            text = text[:max(text.rfind("."), text.rfind("!"), text.rfind("?")) + 1]
+            text = _full_sentences(text)
         pieces.append(text)
     return pieces
 

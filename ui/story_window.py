@@ -157,6 +157,7 @@ class StoryWindow(QWidget):
 
     def _start_all(self):
         self.store.change_setting("auto", True)
+        self.store.forget_blank_notes()
         self.worker.start(self.chapters)
 
     def _stop(self):
@@ -205,7 +206,7 @@ class StoryWindow(QWidget):
         self.all_button.setVisible(not running)
         to_do = 0
         for chapter in self.chapters:
-            if chapter not in self.store.notes:
+            if not self.store.notes.get(chapter, {}).get("summary"):
                 to_do += 1
         self.all_button.setText("Do all chapters" if to_do else "Write the recaps")
         self.all_button.setEnabled(bool(to_do or self._misses_recaps()))
@@ -224,7 +225,8 @@ class StoryWindow(QWidget):
         if not self.chapters:
             return False
         for part in story.parts_of(self.chapters):
-            if story.part_name(part) not in self.store.parts:
+            name = story.part_name(part)
+            if name not in self.store.parts or name not in self.store.big_moments:
                 return True
         return self.store.needs_whole(self.chapters)
 
@@ -239,7 +241,7 @@ class StoryWindow(QWidget):
     def _show_status(self):
         done = 0
         for chapter in self.chapters:
-            if chapter in self.store.notes:
+            if self.store.notes.get(chapter, {}).get("summary"):
                 done += 1
         self.bar.setRange(0, max(1, len(self.chapters)))
         self.bar.setValue(done)
@@ -250,7 +252,7 @@ class StoryWindow(QWidget):
             texts, notes, total = self.worker.counts()
             text = f"Working: {texts} of {total} chapters loaded, notes on {notes}."
             if self.worker.writes_recaps():
-                written = len(self.store.parts) + len(self.store.sections)
+                written = len(self.store.big_moments) + len(self.store.parts) + len(self.store.sections)
                 text = f"Writing the recaps: {written} done."
             left = self.worker.seconds_left()
             if left >= 60:
@@ -290,7 +292,7 @@ class StoryWindow(QWidget):
             part = self.store.parts.get(story.part_name(chapters))
             if part:
                 self._add_heading(parts, "h3", f"Chapters {chapters[0]} to {chapters[-1]}")
-                self._add_paragraphs(parts, part["recap"])
+                self._add_paragraphs(parts, part)
             else:
                 for chapter in chapters:
                     self._add_summary(parts, chapter)

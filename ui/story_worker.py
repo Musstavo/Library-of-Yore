@@ -232,7 +232,8 @@ class StoryWorker(QObject):
         if self.is_busy():
             self.think_timer.start(BUSY_MS)
             return
-        if self._ask_for_part() or self._ask_for_chapter() or self._ask_for_whole():
+        if (self._ask_for_moments() or self._ask_for_part() or self._ask_for_chapter()
+                or self._ask_for_whole()):
             self.changed.emit()
             return
         if self._is_loading_done():
@@ -279,29 +280,42 @@ class StoryWorker(QObject):
             name = story.part_name(chapters)
             if name in self.given_up:
                 continue
-            self._ask_for_recap(name, story.part_request(self.model, chapters, self.store),
-                                lambda recap, answer, chapters=chapters: self.store.save_part(
-                                    chapters, recap, story.read_moments(answer, chapters)))
+            self._ask_for_text(name, story.part_request(self.model, chapters, self.store), story.read_recap_answer,
+                               lambda recap, chapters=chapters: self.store.save_part(chapters, recap))
             return True
         return False
 
-    def _ask_for_recap(self, name: str, request: dict, save, tries: int = 1):
+    def _ask_for_moments(self) -> bool:
+        """Before the recaps, which have to mention them."""
+        for chapters in story.parts_of(self.chapters):
+            name = "moments " + story.part_name(chapters)
+            if story.part_name(chapters) in self.store.big_moments or name in self.given_up:
+                continue
+            if not self._have_notes(chapters):
+                continue
+            self._ask_for_text(name, story.moments_request(self.model, chapters, self.store),
+                               lambda answer, chapters=chapters: story.read_moments(answer, chapters),
+                               lambda moments, chapters=chapters: self.store.save_moments(chapters, moments))
+            return True
+        return False
+
+    def _ask_for_text(self, name: str, request: dict, read, save, tries: int = 1):
         """Try a few times, a bit differently each time. One that doesn't work
         out doesn't keep the others from being written."""
         def answered(answer):
-            recap = story.read_recap_answer(answer)
-            if recap:
-                save(recap, answer)
+            found = read(answer)
+            if found:
+                save(found)
             elif tries < RECAP_TRIES:
                 request["options"]["temperature"] = 0.2 + 0.3 * tries
-                self._ask_for_recap(name, request, save, tries + 1)
+                self._ask_for_text(name, request, read, save, tries + 1)
                 return
             else:
                 self.given_up.add(name)
                 self.message = "Some recaps didn't work out. You can press the button again to retry them."
                 self.store.save_bad_answer(name, answer)
                 if name == "now":
-                    save("", answer)
+                    save("")
             self._think_soon()
         self._ask(request, answered)
 
@@ -315,15 +329,17 @@ class StoryWorker(QObject):
             name = "section " + story.part_name(chapters)
             if story.part_name(chapters) in self.store.sections or name in self.given_up:
                 continue
-            self._ask_for_recap(name, story.section_request(self.model, chapters, self.store),
-                                lambda recap, answer, chapters=chapters: self.store.save_section(chapters, recap))
+            self._ask_for_text(name, story.section_request(self.model, chapters, self.store),
+                               story.read_recap_answer,
+                               lambda recap, chapters=chapters: self.store.save_section(chapters, recap))
             return True
         chapters = list(self.chapters)
 
-        def save(recap, answer):
+        def save(recap):
             self.store.save_whole(chapters, recap)
             self.whole_done = True
-        self._ask_for_recap("now", story.now_request(self.model, chapters, self.store), save)
+        self._ask_for_text("now", story.now_request(self.model, chapters, self.store),
+                           story.read_recap_answer, save)
         return True
 
     def writes_recaps(self) -> bool:
