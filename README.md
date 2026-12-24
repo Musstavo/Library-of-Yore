@@ -134,7 +134,7 @@ On the first normal launch, Library of Yore asks whether it may start automatica
 
 ## Requirements
 
-- **Windows 10/11**
+- **Windows 10/11**, or **Linux** from source (see [Linux](#linux))
 - **Python 3.10+** (development only — not needed to run the `.exe`)
 
 No database server to install — everything is stored locally in a JSON file.
@@ -214,6 +214,35 @@ build.bat
 ```
 
 > **Note:** `build.bat` produces a single `dist\LibraryOfYore.exe`. The first launch after a fresh build is ~2–4 seconds slower as PyInstaller extracts itself; subsequent launches are faster.
+
+### Linux
+
+There's no Linux download yet, but the app runs from source and builds into a single file:
+
+```bash
+git clone https://github.com/NurAbir/Library-of-Yore
+cd Library-of-Yore
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+
+python main.py     # run from source
+python build.py    # or build dist/LibraryOfYore
+```
+
+To add the app you built to your application menu, run this from the project folder:
+
+```bash
+bash tools/install_linux.sh
+```
+
+It copies the app to `~/.local/bin` and adds a menu entry with an icon, without `sudo`. `bash tools/install_linux.sh --remove` undoes it and leaves your library alone.
+
+- **Your library** is in `~/.local/share/LibraryOfYore` (or `$XDG_DATA_HOME/LibraryOfYore`). If version 2.4.0 or older already made one in `~/AppData/Local/LibraryOfYore`, the app keeps using it.
+- **Sites that block plain requests** need Google Chrome or Microsoft Edge installed. When running from source, `playwright install chromium` works too.
+- **System tray:** if your desktop has no tray, closing the window quits the app. **Start with Windows** isn't shown on Linux.
+- **On X11**, Qt needs the `libxcb-cursor` library (`libxcb-cursor0` on Debian/Ubuntu, `xcb-util-cursor` on Arch).
+- A build only runs on systems with the same or a newer glibc than the one it was built on.
 
 ### Creating a Windows Installer (optional)
 

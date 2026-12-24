@@ -9,7 +9,33 @@ DISPLAY_NAME = "Library of Yore"
 APP_VERSION = "2.4.0"
 
 # Paths
-APP_DATA_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local")) / APP_NAME
+
+
+def find_data_dir() -> Path:
+    """The folder that holds the library, covers, settings and backups.
+
+    Windows uses %LOCALAPPDATA%. Linux uses $XDG_DATA_HOME, normally
+    ~/.local/share. Up to 2.4.0 the app also created ~/AppData/Local on Linux,
+    so a library that is already there stays in use.
+    """
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    if local_app_data:
+        return Path(local_app_data) / APP_NAME
+
+    old_dir = Path.home() / "AppData" / "Local" / APP_NAME
+    if not sys.platform.startswith("linux"):
+        return old_dir
+    if (old_dir / "library.json").exists():
+        return old_dir
+
+    # The XDG spec says a relative path here must be ignored
+    xdg_data_home = os.environ.get("XDG_DATA_HOME", "")
+    if os.path.isabs(xdg_data_home):
+        return Path(xdg_data_home) / APP_NAME
+    return Path.home() / ".local" / "share" / APP_NAME
+
+
+APP_DATA_DIR = find_data_dir()
 APP_DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 EXPORTS_DIR = APP_DATA_DIR / "exports"
