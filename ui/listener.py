@@ -6,6 +6,7 @@ into a single sound stream, so there are no gaps between them.
 """
 import io
 import json
+import math
 import wave
 from array import array
 
@@ -16,13 +17,17 @@ from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkProxy, QNetworkReply,
 from config import LOGS_DIR
 from utils import listening
 
-CLIPS_AHEAD = 3
+CLIPS_AHEAD = 6
 CHECK_MS = 1000
 START_LIMIT = 180         # seconds to wait for the server and its model
 CLIP_LIMIT_MS = 120000
 FEED_MS = 40              # how often sound is handed to the sound card
 BUFFER_SECONDS = 0.3
 PAUSE_SECONDS = 0.25      # silence after a paragraph
+CHANGE_SECONDS = 0.12     # and between two voices in one
+EDGE_SECONDS = 0.05       # kept when the silence around a voice is cut off
+LOUDNESS = 2700           # two voices are brought to this average level
+QUIET = 200               # samples below this are silence (the loudest is 32767)
 
 
 class Listener(QObject):
@@ -35,18 +40,21 @@ class Listener(QObject):
     paradox_missing = pyqtSignal()
     voices_found = pyqtSignal(list)
 
-    def __init__(self, port: int, voice: str, speed: float, parent=None):
+    def __init__(self, port: int, narrator: tuple, parent=None):
         super().__init__(parent)
         self.address = f"http://127.0.0.1:{port}"
         self.port = port
-        self.voice = voice
-        self.speed = speed
+        self.narrator = narrator   # (voice, speed)
+        self.others = {}           # the same for dialogue and thoughts, if someone else reads them
         self.folder = None
-        self.script = []           # (block number, words)
+        self.script = []           # (block number, words, who says them)
+        self.block = None          # the block that is heard now
         self.place = 0             # what is heard now
         self.next_place = 0        # what goes into the stream next
         self.clips = {}            # place -> sound, b"" for nothing to play
-        self.requests = {}         # place -> QNetworkReply
+        self.upcoming = []         # the next chapter's script, if it is known
+        self.early = {}            # its first clips, like self.clips
+        self.requests = {}         # (is it for the next chapter, place) -> QNetworkReply
         self.active = False
         self.paused = False
         self.said = ""             # the last status sent
@@ -60,6 +68,7 @@ class Listener(QObject):
         self.sink = None           # the open sound stream
         self.stream = None         # where its sound is written
         self.waiting = b""         # sound that didn't fit yet
+        self.gain = 1.0            # how much louder to make it
         self.written = 0           # bytes written so far
         self.starts = []           # (bytes before it, place) of clips not heard yet
         self.ending = 0            # milliseconds since the last sound was written
@@ -76,7 +85,13 @@ class Listener(QObject):
 
     def start(self, script: list, block: int = None):
         """Read a script, from a block number if given."""
+        clips = {}
+        if script and script == self.upcoming:
+            clips = self.early
+            self.upcoming = []
+            self.early = {}
         self.clear()
+        self.clips = clips
         self.script = script
         self.place = self._place_of(block)
         self.next_place = self.place
@@ -89,6 +104,15 @@ class Listener(QObject):
             self.waited = 0
             self._say("Looking for the voice\u2026")
             self._check_server()
+
+    def prepare(self, script: list):
+        """Make the first clips of the next chapter while this one is read."""
+        if script == self.upcoming:
+            return
+        self.upcoming = script
+        self.early = {}
+        if self.active and self.ready:
+            self._order_clips()
 
     def clear(self):
         """Drop the current chapter. The server keeps running."""
@@ -113,12 +137,11 @@ class Listener(QObject):
         if not paused:
             self._continue()
 
-    def set_voice(self, voice: str):
-        self.voice = voice
-        self._speak_again()
-
-    def set_speed(self, speed: float):
-        self.speed = speed
+    def set_readers(self, narrator: tuple, others: dict):
+        """Who reads, each as (voice, speed)."""
+        self.narrator = narrator
+        self.others = others
+        self.early = {}
         self._speak_again()
 
     def close(self):
@@ -134,11 +157,14 @@ class Listener(QObject):
                 self.process.waitForFinished(2000)
             self.process = None
 
+    def current_block(self) -> int:
+        return self.script[self.place][0]
+
     def _place_of(self, block) -> int:
         if block is None:
             return 0
-        for place, (number, _) in enumerate(self.script):
-            if number >= block:
+        for place, entry in enumerate(self.script):
+            if entry[0] >= block:
                 return place
         return max(0, len(self.script) - 1)
 
@@ -249,42 +275,61 @@ class Listener(QObject):
         several requests would only race for the next place."""
         if self.requests:
             return
-        for place in range(self.next_place, min(self.next_place + CLIPS_AHEAD, len(self.script))):
+        last = self.next_place + CLIPS_AHEAD
+        for place in range(self.next_place, min(last, len(self.script))):
             if place not in self.clips:
-                self._order_clip(place)
+                self._order_clip(False, place)
+                return
+        if last < len(self.script):
+            return
+        for place in range(min(CLIPS_AHEAD, len(self.upcoming))):
+            if place not in self.early:
+                self._order_clip(True, place)
                 return
 
-    def _order_clip(self, place: int):
+    def _order_clip(self, is_early: bool, place: int):
+        script = self.upcoming if is_early else self.script
+        _, words, kind = script[place]
+        voice, speed = self.others.get(kind, self.narrator)
         request = QNetworkRequest(QUrl(self.address + "/tts"))
         request.setHeader(QNetworkRequest.KnownHeaders.ContentTypeHeader, "application/json")
         request.setTransferTimeout(CLIP_LIMIT_MS)
-        body = {"text": self.script[place][1], "voice": self.voice, "speed": self.speed, "format": "wav"}
+        body = {"text": words, "voice": voice, "speed": speed, "format": "wav"}
         reply = self.network.post(request, QByteArray(json.dumps(body).encode("utf-8")))
-        self.requests[place] = reply
-        reply.finished.connect(lambda: self._clip_arrived(place, reply))
+        self.requests[(is_early, place)] = reply
+        reply.finished.connect(lambda: self._clip_arrived(is_early, script, place, reply))
 
-    def _clip_arrived(self, place: int, reply):
+    def _clip_arrived(self, is_early: bool, script: list, place: int, reply):
         # Clips ordered before a jump or a new voice are no longer wanted
-        wanted = self.requests.get(place) is reply
+        wanted = self.requests.get((is_early, place)) is reply
         if wanted:
-            del self.requests[place]
+            del self.requests[(is_early, place)]
         error = reply.error()
         data = bytes(reply.readAll())
         message = reply.errorString()
         reply.deleteLater()
         if not wanted:
             return
+        clips = self.clips
+        if is_early:
+            clips = self.early
+            if script is not self.upcoming:
+                self._continue()
+                return
         if error == QNetworkReply.NetworkError.NoError:
-            self.clips[place] = data
+            clips[place] = data
         else:
             try:
                 message = json.loads(data.decode("utf-8")).get("error", message)
             except (ValueError, AttributeError):
                 pass
             if "nothing speakable" not in message:
+                if is_early:
+                    self.upcoming = []   # it's tried again in that chapter
+                    return
                 self._fail("Paradox couldn't read this paragraph: " + message)
                 return
-            self.clips[place] = b""
+            clips[place] = b""
         self._continue()
 
     # Sound
@@ -300,7 +345,7 @@ class Listener(QObject):
             size -= size % self.sample_bytes
             if size <= 0:
                 break
-            sent = self.stream.write(self.waiting[:size])
+            sent = self.stream.write(_louder(self.waiting[:size], self.gain))
             if sent <= 0:
                 break
             self.waiting = self.waiting[sent:]
@@ -326,17 +371,30 @@ class Listener(QObject):
         if width != 2:
             self._fail("Paradox sent sound this app can't play.")
             return False
+        # Two voices in one paragraph belong closer together than paragraphs
+        goes_on = self._same_block(self.next_place, self.next_place + 1)
+        self.gain = 1.0
+        if self.others:
+            self.gain = _gain_for(samples)
         if channels == 1:
+            samples = _cut_silence(samples, int(rate * EDGE_SECONDS),
+                                   self._same_block(self.next_place, self.next_place - 1), goes_on)
             samples = _both_ears(samples)
             channels = 2
         if self.sink is None and not self._open_stream(rate, channels):
             return False
-        silence = int(rate * PAUSE_SECONDS) * self.sample_bytes
+        pause = CHANGE_SECONDS if goes_on else PAUSE_SECONDS
+        silence = int(rate * pause) * self.sample_bytes
         self.waiting = samples + bytes(silence)
         self.starts.append((self.written, self.next_place))
         self.next_place += 1
         self._order_clips()
         return True
+
+    def _same_block(self, place: int, other: int) -> bool:
+        if other < 0 or other >= len(self.script):
+            return False
+        return self.script[place][0] == self.script[other][0]
 
     def _open_stream(self, rate: int, channels: int) -> bool:
         layout = QAudioFormat()
@@ -363,6 +421,7 @@ class Listener(QObject):
         self.written = 0
         self.starts = []
         self.ending = 0
+        self.block = None
         if self.sink is not None:
             self.sink.reset()
             self.sink.deleteLater()
@@ -378,7 +437,9 @@ class Listener(QObject):
             heard = self.sink.processedUSecs() * self.bytes_per_second // 1000000
         while self.starts and heard >= self.starts[0][0]:
             self.place = self.starts.pop(0)[1]
-            self.reading.emit(self.script[self.place][0])
+            if self.script[self.place][0] != self.block:
+                self.block = self.script[self.place][0]
+                self.reading.emit(self.block)
             self._say("Reading")
         # The time is rounded, so the last few bytes may never be counted
         if self.waiting or self.starts or heard < self.written - self.bytes_per_second // 100:
@@ -401,6 +462,45 @@ class Listener(QObject):
         self.clear()
         self.ready = False
         self.failed.emit(message)
+
+
+def _cut_silence(samples: bytes, edge: int, at_start: bool, at_end: bool) -> bytes:
+    """The clip without the silence before and after the voice."""
+    sound = array("h", samples)
+    first = 0
+    last = len(sound)
+    if at_start:
+        while first < last and abs(sound[first]) < QUIET:
+            first += 1
+        first = max(0, first - edge)
+    if at_end:
+        while last > first and abs(sound[last - 1]) < QUIET:
+            last -= 1
+        last = min(len(sound), last + edge)
+    return sound[first:last].tobytes()
+
+
+def _gain_for(samples: bytes) -> float:
+    """What brings a clip to the usual loudness. Some voices are much louder
+    than others. A part of the samples is enough to tell."""
+    total = 0
+    count = 0
+    for sample in array("h", samples)[::16]:
+        if abs(sample) >= QUIET:
+            total += sample * sample
+            count += 1
+    if count == 0:
+        return 1.0
+    return max(0.5, min(1.5, LOUDNESS / math.sqrt(total / count)))
+
+
+def _louder(samples: bytes, gain: float) -> bytes:
+    if gain == 1.0:
+        return samples
+    sound = array("h", samples)
+    for i in range(len(sound)):
+        sound[i] = max(-32768, min(32767, int(sound[i] * gain)))
+    return sound.tobytes()
 
 
 def _both_ears(samples: bytes) -> bytes:

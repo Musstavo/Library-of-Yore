@@ -113,6 +113,14 @@ def load_config():
         "listen_mix": "",
         "listen_mix_amount": "Some",
         "listen_speed": 1.0,
+        "listen_dialogue": "",
+        "listen_dialogue_mix": "",
+        "listen_dialogue_mix_amount": "Some",
+        "listen_dialogue_speed": 0,
+        "listen_thoughts": "",
+        "listen_thoughts_mix": "",
+        "listen_thoughts_mix_amount": "Some",
+        "listen_thoughts_speed": 0,
         "listen_continue": True,
     }
     if CONFIG_FILE.exists():

@@ -87,6 +87,7 @@ python -m PyInstaller ^
     --hidden-import utils.listening ^
     --hidden-import ui.reader_window ^
     --hidden-import ui.listener ^
+    --hidden-import ui.speaker_menus ^
     --hidden-import PyQt6.QtMultimedia ^
     --hidden-import PyQt6.QtQml ^
     --hidden-import PyQt6.QtQuick ^

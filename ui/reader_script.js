@@ -174,6 +174,23 @@
         return blocks;
     }
 
+    function findLink(direction) {
+        const words = direction === "next" ? "next" : "prev|previous";
+        const wanted = new RegExp("^[^a-z]*(" + words + ")( chapter)?[^a-z]*$", "i");
+        const here = location.href.split("#")[0];
+        for (const link of document.querySelectorAll("a[href]")) {
+            const target = link.href.split("#")[0];
+            if (!/^https?:/.test(target) || target === here || !sameSite(target)) { continue; }
+            const labels = [link.textContent, link.title, link.getAttribute("aria-label"), link.rel];
+            for (const label of labels) {
+                if (label && wanted.test(label.trim())) {
+                    return link;
+                }
+            }
+        }
+        return null;
+    }
+
     window.loyReader = {
         // The chapter on this page (no blocks if there is none)
         read(options) {
@@ -204,23 +221,16 @@
             const box = document.scrollingElement;
             if (box) { box.scrollTop = part * (box.scrollHeight - box.clientHeight); }
         },
-        // Clicks the site's own next/previous chapter link
+        // The address of the site's own next/previous chapter link
+        address(direction) {
+            const link = findLink(direction);
+            return link ? link.href : "";
+        },
+        // Clicks that link
         follow(direction) {
-            const words = direction === "next" ? "next" : "prev|previous";
-            const wanted = new RegExp("^[^a-z]*(" + words + ")( chapter)?[^a-z]*$", "i");
-            const here = location.href.split("#")[0];
-            for (const link of document.querySelectorAll("a[href]")) {
-                const target = link.href.split("#")[0];
-                if (!/^https?:/.test(target) || target === here || !sameSite(target)) { continue; }
-                const labels = [link.textContent, link.title, link.getAttribute("aria-label"), link.rel];
-                for (const label of labels) {
-                    if (label && wanted.test(label.trim())) {
-                        link.click();
-                        return true;
-                    }
-                }
-            }
-            return false;
+            const link = findLink(direction);
+            if (link) { link.click(); }
+            return link !== null;
         },
     };
 })();
