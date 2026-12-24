@@ -20,6 +20,7 @@ Rectangle {
     property bool listening: false
     property int firstShown: -1
     signal blockClicked(int number)
+    signal blockMenuWanted(int number)
 
     // How far down the chapter you are, from 0 to 1
     readonly property real part: range > 0 ? page.contentY / range : 0
@@ -229,6 +230,11 @@ Rectangle {
                         enabled: root.listening
                         cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                         onClicked: root.blockClicked(block.index)
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        acceptedButtons: Qt.RightButton
+                        onClicked: root.blockMenuWanted(block.index)
                     }
                 }
             }

@@ -299,15 +299,31 @@ Other edits and the startup auto-refresh don't change either value, so sorting b
 Click **Read** on a novel's card to open the chapter you're on. The reader loads the chapter's page from the site and shows only its text.
 
 - **Previous / Next** (`Alt+Left` / `Alt+Right`) change chapter.
-- **A− / A+** (`Ctrl+-` / `Ctrl+=`) and **Narrower / Wider** change the text, and **Reset** goes back to the normal size and width. **Theme** has seven color themes, and **Scrolling** sets how long the page glides. Your choices are remembered.
+- **A− / A+** (`Ctrl+-` / `Ctrl+=`) and **Narrower / Wider** change the text, and **Reset** goes back to the normal size and width. **Theme** has seven color themes, and **More > Scrolling** sets how long the page glides. Your choices are remembered.
 - **Reader mode** off shows the site's own page. The reader also does this by itself when it finds no chapter text, for example on the novel's own page, or on a check that asks you to confirm you're human.
-- **Block ads** uses the EasyList filter list, which is downloaded the first time you open the reader and renewed once a week.
-- **Progress:** going on to the next chapter updates your progress. Opening any other chapter doesn't, so you can look ahead or back without losing your place. **Set as my progress** saves the chapter that's open.
+- **More > Block ads** uses the EasyList filter list, which is downloaded the first time you open the reader and renewed once a week.
+- **Progress:** going on to the next chapter updates your progress. Opening any other chapter doesn't, so you can look ahead or back without losing your place. **Set progress** saves the chapter that's open.
 - When you come back to a novel, the reader continues where you stopped.
 
 On Novelfire, NovelPhoenix and FreeWebNovel the reader can open any chapter directly. On Wuxiaworld and Flame Comics it opens the novel's page the first time: pick your chapter there, and the reader continues from it next time. Manga aren't supported.
 
 The next chapter is loaded in the background while you read, so **Next** opens it at once. This doesn't change your progress until you go there.
+
+### The Story So Far
+
+**Story** in the reader is for coming back to a novel after a long time. It covers the chapters before the one you're on, never later ones.
+
+- **Story so far**: a short version of everything, the last ten chapters one by one, and a recap for every 25 chapters.
+- **Characters**: what everyone did, chapter by chapter, and where their name stands in the text. You can also **right-click a paragraph** and choose **Who is…?**
+- Click a chapter number to open that chapter. Your progress stays where it is.
+
+The notes are written once, by an AI model on your own computer, and kept in `story` in the app's data folder. This needs [Ollama](https://ollama.com) and a model, for example `ollama pull qwen3.5:9b` for a graphics card with 12 GB. Without it, chapters are still collected and you can search them for a name.
+
+1. **Try 10 chapters** first to see if you like the notes. With several models installed you can choose another one and press **Start over**.
+2. **Do all chapters** loads your old chapters slowly, one every few seconds, and writes the notes. It can take hours for a long novel. Keep the reader open. You can stop at any time, and it goes on from there.
+3. After that, each chapter you finish is added by itself.
+
+An AI writes the notes, so there can be mistakes. **×** removes a wrong one, and **Same person as…** joins two names of one character. While you're listening the notes wait, because the voice needs the graphics card too. Old chapters can only be loaded where links have numbers: Novelfire, NovelPhoenix, FreeWebNovel and most of Wuxiaworld.
 
 ### Listening to a Chapter
 

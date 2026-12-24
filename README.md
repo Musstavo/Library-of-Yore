@@ -40,6 +40,7 @@ Supports **Novelfire**, **NovelPhoenix**, **Wuxiaworld**, **FreeWebNovel**, **Fl
 | **Novels and Manga** | Each entry is a novel or a manga; a novel and its manhwa adaptation are tracked separately and never mixed up |
 | **Built-in Reader** | **Read** opens your current chapter in the app as clean text, with previous/next, text size and width controls, color themes and ad blocking. Moving on to the next chapter updates your progress. For novels, not manga |
 | **Listen** | The reader can read chapters out loud with [Paradox](https://github.com/NurAbir/Paradox), a separate local text-to-speech program. Voice, speed, pause, and going on to the next chapter |
+| **Story So Far** | Coming back after months? A recap of the chapters you've finished and who everyone is, without spoilers. Written by an AI model on your own computer with [Ollama](https://ollama.com) |
 | **Status Management** | Ongoing, Completed, Hiatus, Dropped, Planned. Auto-refresh never overrides a novel you marked Dropped or Planned |
 | **Search & Filter** | Filter by status, search by title/author/notes, sort by last read / rating / progress |
 | **Cover Storage** | Images stored as local files — your entire library lives in one JSON file plus a covers folder, no server required |

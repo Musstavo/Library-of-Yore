@@ -17,7 +17,7 @@ import webbrowser
 from pathlib import Path
 
 from PyQt6.QtCore import Q_ARG, QEvent, QMetaObject, Qt, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QAction, QActionGroup, QColor, QFont, QFontInfo, QIcon, QKeySequence
+from PyQt6.QtGui import QAction, QActionGroup, QColor, QCursor, QFont, QFontInfo, QIcon, QKeySequence
 from PyQt6.QtQuick import QQuickView
 from PyQt6.QtWebEngineCore import (
     QWebEnginePage, QWebEngineProfile, QWebEngineScript, QWebEngineUrlRequestInfo,
@@ -31,10 +31,13 @@ from PyQt6.QtWidgets import (
 from config import APP_DATA_DIR, get_asset_path, load_config, save_config
 from ui import theme
 from ui.speaker_menus import SpeakerMenus
-from utils import adblock, listening, matching, reading
+from ui.story_window import StoryWindow
+from ui.story_worker import StoryWorker
+from utils import adblock, listening, matching, reading, story
 from utils import chapters as ch
 
 POSITIONS_FILE = APP_DATA_DIR / "reading_positions.json"
+STORY_DIR = APP_DATA_DIR / "story"
 ADBLOCK_FILE = APP_DATA_DIR / "adblock.dat"
 SCRIPT_FILE = Path(__file__).with_name("reader_script.js")
 PARADOX_PAGE = "https://github.com/NurAbir/Paradox"
@@ -230,12 +233,23 @@ class ReaderWindow(QMainWindow):
         serif.setStyleHint(QFont.StyleHint.Serif)
         self.text.setProperty("fontFamily", QFontInfo(serif).family())
         self.text.blockClicked.connect(self._read_from)
+        self.text.blockMenuWanted.connect(self._show_names)
         self.text_box = QWidget.createWindowContainer(self.text_view)
         self.text_box.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
         # Shown until the text is ready, so ads don't flash up
         self.cover = QLabel("Loading chapter\u2026")
         self.cover.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        # The Story window needs one more page, to load old chapters
+        self.story_view = QWebEngineView()
+        self.story_page = ReaderPage(self.profile, self.story_view)
+        self.story_page.setAudioMuted(True)
+        self.story_view.setPage(self.story_page)
+        self.story_worker = StoryWorker(
+            self.story_page, self._read_page, lambda: self.listening and not self.pause_action.isChecked(), self)
+        self.story_window = None       # made when it is first opened
+        self.story_store = None
 
         self.stack = QStackedWidget()
         self.stack.addWidget(self.cover)
@@ -292,19 +306,27 @@ class ReaderWindow(QMainWindow):
         self._add_action(bar, "Wider", lambda: self._change_width(80), "Wider text column")
         self._add_action(bar, "Reset", self._reset_text, "Back to the normal text size and width")
         self._add_menu(bar, "Theme", "Colors of the reader", THEMES, self.theme_name, self._set_theme)
-        self._add_menu(bar, "Scrolling", "How long the page glides", SCROLLING, self.scrolling,
-                       self._set_scrolling)
         bar.addSeparator()
         self.listen_action = self._add_switch(
             bar, "Listen", False, self._set_listening, "Read the chapter out loud with Paradox")
+        self._add_action(bar, "Story", self._open_story, "What happened so far, and who is who")
+        more = QMenu(self)
         self.ads_action = self._add_switch(
-            bar, "Block ads", self.interceptor.enabled, self._set_block_ads,
+            more, "Block ads", self.interceptor.enabled, self._set_block_ads,
             "Block ads on the site's pages")
         if not adblock.available():
             self.ads_action.setChecked(False)
             self.ads_action.setEnabled(False)
             self.ads_action.setToolTip("Needs the adblock package: pip install adblock")
-        self._add_action(bar, "Open in browser", self._open_in_browser, "Open this page in your web browser")
+        scrolling = self._make_menu(SCROLLING, self.scrolling, self._set_scrolling)
+        scrolling.setTitle("Scrolling")
+        more.addMenu(scrolling)
+        self._add_action(more, "Open in browser", self._open_in_browser, "Open this page in your web browser")
+        more_button = QToolButton()
+        more_button.setText("More \u25be")
+        more_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        more_button.setMenu(more)
+        bar.addWidget(more_button)
 
         space = QWidget()
         space.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
@@ -313,7 +335,7 @@ class ReaderWindow(QMainWindow):
         self.chapter_label.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; padding: 0 8px;")
         bar.addWidget(self.chapter_label)
         self.progress_action = self._add_action(
-            bar, "Set as my progress", self._set_progress, "Save this chapter as where you are")
+            bar, "Set progress", self._set_progress, "Save this chapter as where you are")
         self.progress_action.setVisible(False)
 
     def _build_listen_bar(self, cfg: dict):
@@ -356,6 +378,14 @@ class ReaderWindow(QMainWindow):
 
     def _add_menu(self, bar, text, tip, names, current, slot):
         """A toolbar button with a menu where one name is chosen."""
+        button = QToolButton()
+        button.setText(text + " \u25be")
+        button.setToolTip(tip)
+        button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        button.setMenu(self._make_menu(names, current, slot))
+        bar.addWidget(button)
+
+    def _make_menu(self, names, current, slot):
         menu = QMenu(self)
         group = QActionGroup(self)
         for name in names:
@@ -365,12 +395,7 @@ class ReaderWindow(QMainWindow):
             action.triggered.connect(lambda checked=False, chosen=name: slot(chosen))
             group.addAction(action)
             menu.addAction(action)
-        button = QToolButton()
-        button.setText(text + " \u25be")
-        button.setToolTip(tip)
-        button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        button.setMenu(menu)
-        bar.addWidget(button)
+        return menu
 
     # Opening pages
 
@@ -387,6 +412,11 @@ class ReaderWindow(QMainWindow):
         self.chapter_label.setText("")
         self.progress_action.setVisible(False)
         self._update_filters()
+
+        self.story_store = story.StoryStore(STORY_DIR / str(novel._id))
+        self.story_worker.set_novel(novel, self.story_store)
+        if self.story_window is not None:
+            self.story_window.set_novel(novel, self.story_store)
 
         url, scroll = reading.start_link(novel, self.positions.get(novel._id))
         self.page.home = novel.source_url
@@ -513,6 +543,71 @@ class ReaderWindow(QMainWindow):
         if self.listening:
             self._read_chapter(None)
         self.early_start.start()
+        self._keep_story(result)
+
+    # What happened so far
+
+    def _open_story(self, name: str = ""):
+        novel = self.repo.get_by_id(self.novel_id)
+        if novel is None:
+            return
+        if self.story_window is None:
+            self.story_window = StoryWindow(self.story_worker, self)
+            self.story_window.chapter_wanted.connect(self._open_chapter)
+        self.story_window.show()
+        self.story_window.set_novel(novel, self.story_store)
+        self.story_window.raise_()
+        self.story_window.activateWindow()
+        if name:
+            self.story_window.tabs.setCurrentIndex(1)
+            self.story_window.show_person(name)
+
+    def _show_names(self, number: int):
+        """Right click on a paragraph: who is mentioned in it?"""
+        novel = self.repo.get_by_id(self.novel_id)
+        blocks = self.shown["blocks"]
+        if novel is None or number >= len(blocks) or blocks[number]["kind"] not in ("text", "rich"):
+            return
+        people = story.find_people(self.story_store, story.chapters_read(novel))
+        names = story.names_in(listening.spoken_text(blocks[number]["text"]), people)
+        menu = QMenu(self)
+        for name in names[:12]:
+            action = menu.addAction(f"Who is {name}?")
+            action.triggered.connect(lambda checked=False, chosen=name: self._open_story(chosen))
+        if not names:
+            menu.addAction("No names in this paragraph").setEnabled(False)
+        menu.popup(QCursor.pos())
+
+    def _open_chapter(self, chapter: str):
+        """From a link in the Story window. Your progress stays as it is."""
+        novel = self.repo.get_by_id(self.novel_id)
+        url = ""
+        if novel is not None:
+            url = reading.chapter_url(novel.source_url, chapter, self.page_url)
+        if url:
+            self.view.setUrl(QUrl(url))
+            self.raise_()
+            self.activateWindow()
+
+    def _keep_story(self, result: dict):
+        """Once a novel has a story, go on with it as you read."""
+        novel = self.repo.get_by_id(self.novel_id)
+        if novel is None or self.chapter is None or not self.story_store.exists():
+            return
+        if not self.story_store.has_text(self.chapter):
+            self.story_store.save_text(self.chapter, result["heading"], result["blocks"])
+        if self.story_store.settings.get("url") != self.page_url:
+            self.story_store.change_setting("url", self.page_url)
+        chapters = story.chapters_read(novel)
+        if self.story_window is not None:
+            self.story_window.set_novel(novel, self.story_store)
+        if not self.story_store.settings.get("auto"):
+            return
+        if self.story_worker.running:
+            self.story_worker.chapters = chapters
+        elif chapters and chapters[-1] not in self.story_store.notes:
+            self.story_worker.novel = novel
+            self.story_worker.start(chapters)
 
     # The next chapter, loaded early
 
@@ -634,7 +729,7 @@ class ReaderWindow(QMainWindow):
             text += " / " + novel.latest_chapter
         is_current = novel.current_chapter == self.chapter
         if not is_current and novel.current_chapter is not None:
-            text += "  (your progress: " + novel.current_chapter + ")"
+            text += "  (you: " + novel.current_chapter + ")"
         self.chapter_label.setText(text)
         self.progress_action.setVisible(not is_current)
 
@@ -997,9 +1092,15 @@ class ReaderWindow(QMainWindow):
         self.scroll_timer.stop()
         self._forget_early()
         self._save_position()
+        self.story_worker.stop()
+        if self.story_window is not None:
+            self.story_window.close()
         # The pages have to go before their profile
         self.view.setPage(None)
         self.early_view.setPage(None)
+        self.story_view.setPage(None)
+        self.story_page.deleteLater()
+        self.story_view.deleteLater()
         self.page.deleteLater()
         self.early_page.deleteLater()
         event.accept()
