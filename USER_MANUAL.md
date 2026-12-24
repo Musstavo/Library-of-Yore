@@ -313,14 +313,15 @@ The next chapter is loaded in the background while you read, so **Next** opens i
 
 **Story** in the reader is for coming back to a novel after a long time. It covers the chapters before the one you're on, never later ones.
 
-- **Story so far**: a short version of everything, the last ten chapters one by one, and a recap for every 25 chapters.
+- **Story so far**: a recap with one section for every 100 chapters and how things stood where you stopped, the last ten chapters one by one, and a more detailed recap for every 25 chapters.
+- **Big moments**: secrets, true names, deaths, betrayals and other things you shouldn't have forgotten, in order.
 - **Characters**: what everyone did, chapter by chapter, and where their name stands in the text. You can also **right-click a paragraph** and choose **Who is…?**
 - **Listen** reads the story so far out loud with the narrator's voice, like a "previously on". The small **Listen** next to a heading starts there.
 - Click a chapter number to open that chapter. Your progress stays where it is.
 
 The notes are written once, by an AI model on your own computer, and kept in `story` in the app's data folder. This needs [Ollama](https://ollama.com) and a model, for example `ollama pull qwen3.5:9b` for a graphics card with 12 GB. Without it, chapters are still collected and you can search them for a name.
 
-1. **Try 10 chapters** first to see if you like the notes. With several models installed you can choose another one and press **Start over**.
+1. **Try 10 chapters** first to see if you like the notes. With several models installed you can choose another one and press **Start over**, for only the recaps or for everything.
 2. **Do all chapters** loads your old chapters slowly, one every few seconds, and writes the notes. It can take hours for a long novel. Keep the reader open. You can stop at any time, and it goes on from there.
 3. After that, each chapter you finish is added by itself.
 

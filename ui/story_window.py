@@ -87,6 +87,9 @@ class StoryWindow(QWidget):
         self.recap = QTextBrowser()
         self.recap.setOpenLinks(False)
         self.recap.anchorClicked.connect(self._open_link)
+        self.moments = QTextBrowser()
+        self.moments.setOpenLinks(False)
+        self.moments.anchorClicked.connect(self._open_link)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Any name, then Enter\u2026")
         self.search.textChanged.connect(self._fill_list)
@@ -108,6 +111,7 @@ class StoryWindow(QWidget):
         self.tabs = QTabWidget()
         self.tabs.addTab(self.recap, "Story so far")
         self.tabs.addTab(characters, "Characters")
+        self.tabs.addTab(self.moments, "Big moments")
 
         self.listen_button = QPushButton("Listen")
         self.listen_button.setToolTip("Read the story so far out loud, with the narrator's voice")
@@ -160,12 +164,22 @@ class StoryWindow(QWidget):
         self.worker.stop()
 
     def _start_over(self):
-        answer = QMessageBox.question(
-            self, "Start Over", "Delete all notes and recaps of this novel? The loaded chapters are kept.")
-        if answer == QMessageBox.StandardButton.Yes:
-            self._stop()
+        box = QMessageBox(self)
+        box.setWindowTitle("Start Over")
+        box.setText("What should be written again?")
+        box.setInformativeText("The recaps take some minutes. The notes on every chapter can take hours.")
+        recaps = box.addButton("Only the Recaps", QMessageBox.ButtonRole.AcceptRole)
+        everything = box.addButton("Everything", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.exec()
+        if box.clickedButton() not in (recaps, everything):
+            return
+        self._stop()
+        if box.clickedButton() is recaps:
+            self.store.forget_recaps()
+        else:
             self.store.forget_notes()
-            self.refresh()
+        self.refresh()
 
     def _show_models(self, models: list):
         self.model_box.clear()
@@ -189,16 +203,38 @@ class StoryWindow(QWidget):
                 first_done = False
         self.try_button.setVisible(not running and not first_done and len(self.chapters) > TRY_CHAPTERS)
         self.all_button.setVisible(not running)
-        self.all_button.setEnabled(bool(self.chapters))
+        to_do = 0
+        for chapter in self.chapters:
+            if chapter not in self.store.notes:
+                to_do += 1
+        self.all_button.setText("Do all chapters" if to_do else "Write the recaps")
+        self.all_button.setEnabled(bool(to_do or self._misses_recaps()))
         self.stop_button.setVisible(running)
         self.model_box.setVisible(len(self.worker.models) > 1)
         self.model_box.setEnabled(not running)
         self.redo_button.setVisible(not running and bool(self.store.notes))
         self._show_status()
         self._show_recap()
+        self._show_moments()
         self._fill_list()
         if self.shown_name:
             self.show_person(self.shown_name, self.show_all)
+
+    def _misses_recaps(self) -> bool:
+        if not self.chapters:
+            return False
+        for part in story.parts_of(self.chapters):
+            if story.part_name(part) not in self.store.parts:
+                return True
+        return self.store.needs_whole(self.chapters)
+
+    def _show_moments(self):
+        page = ""
+        for moment in self.store.moments(self.chapters):
+            page += f"<p>{_link(moment['chapter'])} {html.escape(moment['what'])}</p>"
+        if not page:
+            page = f"<p>These are found for every {story.PART_SIZE} chapters, once their notes are done.</p>"
+        _set_page(self.moments, page)
 
     def _show_status(self):
         done = 0
@@ -213,6 +249,9 @@ class StoryWindow(QWidget):
         if self.worker.running:
             texts, notes, total = self.worker.counts()
             text = f"Working: {texts} of {total} chapters loaded, notes on {notes}."
+            if self.worker.writes_recaps():
+                written = len(self.store.parts) + len(self.store.sections)
+                text = f"Writing the recaps: {written} done."
             left = self.worker.seconds_left()
             if left >= 60:
                 text += f" About {_duration(left)} left."
@@ -229,11 +268,12 @@ class StoryWindow(QWidget):
         """The page in pieces: (HTML, words to read out loud). Each piece is one
         paragraph, so the one being read can be marked."""
         pieces = []
-        whole = self.store.whole_recap(self.novel.current_chapter)
-        if whole:
-            until = self.store.whole["until"]
-            self._add_heading(pieces, "h2", f"In short, up to chapter {until}")
-            self._add_paragraphs(pieces, whole)
+        long_recap = self.store.long_recap(self.novel.current_chapter)
+        if long_recap:
+            self._add_heading(pieces, "h2", "The story so far")
+        for title, recap in long_recap:
+            self._add_heading(pieces, "h3", title)
+            self._add_paragraphs(pieces, recap)
 
         shown = self.chapters[-LATEST:]
         latest = []
@@ -247,10 +287,10 @@ class StoryWindow(QWidget):
         rest = list(self.chapters)
         for chapters in story.parts_of(self.chapters):
             rest = rest[len(chapters):]
-            recap = self.store.parts.get(story.part_name(chapters))
-            if recap:
+            part = self.store.parts.get(story.part_name(chapters))
+            if part:
                 self._add_heading(parts, "h3", f"Chapters {chapters[0]} to {chapters[-1]}")
-                self._add_paragraphs(parts, recap)
+                self._add_paragraphs(parts, part["recap"])
             else:
                 for chapter in chapters:
                     self._add_summary(parts, chapter)
@@ -258,7 +298,7 @@ class StoryWindow(QWidget):
             if chapter not in shown:
                 self._add_summary(parts, chapter)
         if parts:
-            self._add_heading(pieces, "h2", "From the beginning")
+            self._add_heading(pieces, "h2", "In more detail")
             pieces.extend(parts)
         return pieces
 

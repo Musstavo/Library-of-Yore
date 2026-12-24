@@ -53,14 +53,19 @@ def test_everything_is_kept_in_the_folder(tmp_path):
     assert not store.exists()
     store.save_text("2.5", "Chapter 2 - 2: Rain", [block("The <i>lamp</i> burned."), {"kind": "rule", "text": ""}])
     store.save_notes("2.5", {"summary": "It rained.", "characters": []})
-    store.save_part(["1", "25"], "A lot happened.")
-    store.save_whole("Everything.", "25")
+    store.save_part(["1", "25"], "A lot happened.", [{"chapter": "2", "what": "x"}])
+    store.save_section(["1", "25"], "Everything.")
+    store.save_whole(["1", "25"], "Now.")
     store.change_setting("model", "m")
     again = story.StoryStore(tmp_path / "n1")
     assert again.exists() and again.has_text("2.5") and not again.has_text("3")
     assert again.text("2.5") == {"heading": "Chapter 2: Rain", "paragraphs": ["The lamp burned."]}
     assert again.notes["2.5"]["summary"] == "It rained."
-    assert again.parts == {"1-25": "A lot happened."}
+    assert again.parts["1-25"]["recap"] == "A lot happened."
+    recap = again.long_recap("26")
+    assert recap == [("Chapters 1 to 25", "Everything."), ("How things stood after chapter 25", "Now.")]
+    again.forget_recaps()
+    assert not again.parts and not again.sections and not again.whole and again.notes
     assert again.settings == {"model": "m"}
     again.forget_notes()
     again = story.StoryStore(tmp_path / "n1")
@@ -69,11 +74,71 @@ def test_everything_is_kept_in_the_folder(tmp_path):
 
 def test_the_short_version_never_goes_further_than_you(tmp_path):
     store = make_store(tmp_path)
-    store.save_whole("Everything.", "25")
-    assert store.whole_recap("26") == "Everything."
-    assert store.whole_recap("25") == ""
-    assert store.whole_recap("3") == ""
-    assert store.whole_recap(None) == ""
+    chapters = []
+    for number in range(1, 151):
+        chapters.append(str(number))
+    store.save_section(chapters[:100], "First.")
+    store.save_section(chapters[100:], "Second.")
+    store.save_section(["101", "120"], "Old end.")
+    store.save_whole(chapters, "Now.")
+    assert sorted(store.sections) == ["1-100", "101-150"]
+    assert len(store.long_recap("151")) == 3
+    assert store.long_recap("150") == [("Chapters 1 to 100", "First.")]
+    assert store.long_recap("100") == []
+    assert store.long_recap(None) == []
+    assert not store.needs_whole(chapters + ["151"])
+    assert store.needs_whole(chapters + chapters_from(151, 160))
+
+
+def chapters_from(first, last):
+    chapters = []
+    for number in range(first, last + 1):
+        chapters.append(str(number))
+    return chapters
+
+
+def test_the_recap_grows_with_the_novel():
+    sizes = []
+    for count in (10, 100, 110, 439):
+        found = []
+        for section in story.sections_of(chapters_from(1, count)):
+            found.append(story.part_name(section))
+        sizes.append(found)
+    assert sizes == [["1-10"], ["1-100"], ["1-110"], ["1-100", "101-200", "201-300", "301-400", "401-439"]]
+
+
+def test_older_recaps_are_written_again(tmp_path):
+    folder = tmp_path / "n1"
+    (folder / "parts").mkdir(parents=True)
+    (folder / "parts" / "1-25.json").write_text('{"recap": "Short."}', encoding="utf-8")
+    (folder / "whole.json").write_text('{"recap": "Short.", "until": "25"}', encoding="utf-8")
+    store = story.StoryStore(folder)
+    assert store.parts == {}
+    assert store.needs_whole(chapters_from(1, 25))
+    assert store.long_recap("26") == []
+
+
+def test_what_characters_learned_reaches_the_recaps(tmp_path):
+    store = make_store(tmp_path, {"1": [("Mira", "tells Tomas her hidden name")], "30": [("Mira", "waits")]})
+    question = story.part_request("m", chapters_from(1, 25), store)["messages"][1]["content"]
+    assert "- Mira: tells Tomas her hidden name" in question
+    store.save_part(chapters_from(1, 25), "Recap.", [{"chapter": "1", "what": "Tomas knows the name"}])
+    question = story.section_request("m", chapters_from(1, 30), store)["messages"][1]["content"]
+    assert "Recap." in question and "- Tomas knows the name" in question and "- Mira: waits" in question
+    assert store.moments(chapters_from(1, 24)) == []       # not before the whole part is read
+    assert len(store.moments(chapters_from(1, 30))) == 1
+
+
+def test_moments_are_checked():
+    answer = json.dumps({"moments": [
+        {"chapter": "Chapter 3", "what": " She  dies. "}, {"chapter": 2, "what": "He knows."},
+        {"chapter": "99", "what": "later"}, {"chapter": "", "what": "x"}, {"chapter": "1", "what": ""}, "broken"],
+        "paragraphs": ["a"]})
+    assert story.read_moments(answer, ["1", "2", "3"]) == [
+        {"chapter": "2", "what": "He knows."}, {"chapter": "3", "what": "She dies."}]
+    assert story.read_moments("{", ["1"]) == []
+    cut = '{"moments": [{"chapter": "1", "what": "She dies."}], "paragraphs": ["It rained. Th'
+    assert story.read_recap_answer(cut) == "It rained."
 
 
 def test_a_broken_file_is_ignored(tmp_path):
@@ -138,6 +203,15 @@ def test_answers_are_checked():
     assert story.read_recap_answer('<think>{a}</think>Here:\n```json\n{"recap": "It\nrained."}\n```') == "It\nrained."
 
 
+def test_a_recap_that_was_cut_off_is_still_used():
+    whole = '{"paragraphs": ["He said \\"go\\".", "It rained. Then it'
+    assert story.read_recap_answer(whole) == 'He said "go".\n\nIt rained.'
+    assert story.read_recap_answer('{"recap": "It rained. Then') == "It rained."
+    assert story.read_recap_answer('{"paragraphs": ["Again.", "Again."]}') == "Again."
+    assert story.read_recap_answer('{"paragraphs": ["It') == ""
+    assert story.read_recap_answer('{"paragraphs": []}') == ""
+
+
 def test_pick_model():
     assert story.pick_model([], "a") == ""
     assert story.pick_model(["odd:1b", story.MODELS[1]], "") == story.MODELS[1]
@@ -149,6 +223,7 @@ class FakeOllama(BaseHTTPRequestHandler):
     questions = []
     knows_think = True
     bad_answers = 0
+    bad_recaps = 0
 
     def answer(self, code, data):
         data = json.dumps(data).encode()
@@ -168,7 +243,10 @@ class FakeOllama(BaseHTTPRequestHandler):
         question = body["messages"][1]["content"]
         self.questions.append(question)
         if "characters:" not in question:
-            content = json.dumps({"recap": f"Recap {len(self.questions)}"})
+            content = json.dumps({"paragraphs": [f"Recap {len(self.questions)}"]})
+            if type(self).bad_recaps > 0:
+                type(self).bad_recaps -= 1
+                content = "Sorry"
         elif type(self).bad_answers > 0:
             type(self).bad_answers -= 1
             content = "{cut off"
@@ -189,6 +267,7 @@ def worker(tmp_path, monkeypatch):
     FakeOllama.questions = []
     FakeOllama.knows_think = True
     FakeOllama.bad_answers = 0
+    FakeOllama.bad_recaps = 0
     server = ThreadingHTTPServer(("127.0.0.1", 0), FakeOllama)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     monkeypatch.setattr(module, "OLLAMA", f"http://127.0.0.1:{server.server_address[1]}")
@@ -237,13 +316,15 @@ def test_worker_does_every_chapter_once(worker):
     assert wait_until(lambda: not worker.running)
     assert worker.message == ""
     assert worker.counts() == (4, 4, 4)
-    assert worker.store.whole == {"recap": "Recap 5", "until": "4"}
+    assert worker.store.sections == {"1-4": "Recap 5"}
+    assert worker.store.whole["now"] == "Recap 6"
+    assert worker.store.whole["until"] == "4"
     assert "Characters the reader has met: Mira." in FakeOllama.questions[1]
     assert "Mira waits, 2." in FakeOllama.questions[1]
     worker.start(["1", "2", "3", "4", "5"])
     assert wait_until(lambda: not worker.running)
     assert len(worker.page.opened) == 5
-    assert len(FakeOllama.questions) == 6   # the short version isn't written again each time
+    assert len(FakeOllama.questions) == 7   # the short version isn't written again each time
 
 
 def test_worker_skips_a_missing_chapter_but_not_a_dead_site(worker):
@@ -285,6 +366,36 @@ def test_worker_copes_with_the_model(worker):
     assert worker.store.notes["2"]["summary"] == "It rained."             # worked the second time
 
 
+def test_a_failed_recap_is_tried_again(worker):
+    fill(worker.store)
+    worker.store.forget_recaps()
+    FakeOllama.bad_recaps = 2
+    worker.start(["1", "2", "3", "4"])
+    assert wait_until(lambda: not worker.running)
+    assert worker.store.sections == {"1-4": "Recap 3"}
+    assert worker.store.whole["now"] == "Recap 4"
+    assert worker.message == ""
+
+
+def test_one_failed_part_does_not_stop_the_rest(worker):
+    chapters = []
+    for number in range(1, 53):
+        chapters.append(str(number))
+        worker.store.save_text(str(number), "", [block("Mira waits.")])
+        worker.store.save_notes(str(number), {"summary": f"Day {number}. More.", "characters": []})
+    FakeOllama.bad_recaps = 3
+    worker.start(chapters)
+    assert wait_until(lambda: not worker.running)
+    assert list(worker.store.parts) == ["26-50"]
+    assert worker.store.whole["until"] == "52"
+    assert "Day 1. Day 2." in FakeOllama.questions[-2]     # in place of the missing recap
+    assert "didn't work out" in worker.message
+    worker.start(chapters)
+    assert wait_until(lambda: not worker.running)
+    assert sorted(worker.store.parts) == ["1-25", "26-50"]
+    assert worker.message == ""
+
+
 def test_without_ollama_chapters_are_still_collected(worker, monkeypatch):
     from ui import story_worker as module
     monkeypatch.setattr(module, "OLLAMA", "http://127.0.0.1:9")
@@ -305,7 +416,8 @@ def window(worker):
 def fill(store):
     for number in range(1, 5):
         store.save_notes(str(number), {"summary": f"It <rained>\non day {number}.", "characters": []})
-    store.save_whole("First part.\n\nSecond part.", "4")
+    store.save_section(["1", "2", "3", "4"], "First part.\n\nSecond part.")
+    store.save_whole(["1", "2", "3", "4"], "")
 
 
 def test_recap_is_read_paragraph_by_paragraph(window, worker):
@@ -316,19 +428,19 @@ def test_recap_is_read_paragraph_by_paragraph(window, worker):
     window.tell_wanted.connect(told.append)
     window.listen_button.click()
     assert told[0][:4] == [
-        (0, "In short, up to chapter 4.", "narrator"), (1, "First part.", "narrator"),
-        (2, "Second part.", "narrator"), (3, "Where you stopped.", "narrator")]
-    assert told[0][4] == (4, "Chapter 1. It <rained> on day 1.", "narrator")
+        (0, "The story so far.", "narrator"), (1, "Chapters 1 to 4.", "narrator"),
+        (2, "First part.", "narrator"), (3, "Second part.", "narrator")]
+    assert told[0][5] == (5, "Chapter 1. It <rained> on day 1.", "narrator")
     # each piece is one paragraph on the page, so the right one is marked
     document = window.recap.document()
     assert document.blockCount() == len(window.pieces)
-    assert document.findBlockByNumber(2).text() == "Second part."
-    assert document.findBlockByNumber(5).text() == "Ch. 2 It <rained> on day 2."
+    assert document.findBlockByNumber(3).text() == "Second part."
+    assert document.findBlockByNumber(6).text() == "Ch. 2 It <rained> on day 2."
 
     window.set_telling(True)
-    window.show_spoken(5)
+    window.show_spoken(6)
     assert window.recap.extraSelections()[0].cursor.selectedText() == "Ch. 2 It <rained> on day 2."
-    worker.store.save_whole("Changed.", "4")
+    worker.store.save_section(["1", "2", "3", "4"], "Changed.")
     window.refresh()
     assert "Changed." not in window.recap.toPlainText()   # not while it's read
     window.set_telling(False)
@@ -343,8 +455,8 @@ def test_listen_from_a_heading(window, worker):
     window.set_novel(worker.novel, worker.store)
     told = []
     window.tell_wanted.connect(told.append)
-    window._open_link(QUrl("listen:3"))
-    assert told[0][0] == (3, "Where you stopped.", "narrator")
+    window._open_link(QUrl("listen:4"))
+    assert told[0][0] == (4, "Where you stopped.", "narrator")
 
 
 def test_setup_help_is_only_shown_without_notes(window, worker):

@@ -20,7 +20,7 @@ CHECKS = 75                 # before a chapter counts as missing
 MISSING_LIMIT = 3           # in a row, then the site isn't answering
 BUSY_MS = 3000
 ANSWER_LIMIT_MS = 600000
-WHOLE_AFTER = 10            # new chapters before the short version is written again
+RECAP_TRIES = 3
 
 
 class StoryWorker(QObject):
@@ -47,6 +47,8 @@ class StoryWorker(QObject):
         self.missing = set()
         self.missing_in_a_row = 0
         self.site_failed = False
+        self.whole_done = False        # True once the long recap is written in this run
+        self.given_up = set()          # recaps the model couldn't write this time
         self.asking = None             # the reply being waited for
         self.asked_at = 0.0
         self.durations = []            # seconds for each of the last notes
@@ -83,6 +85,8 @@ class StoryWorker(QObject):
         self.missing = set()
         self.missing_in_a_row = 0
         self.site_failed = False
+        self.given_up = set()
+        self.whole_done = False
         self.load_timer.start(0)
         self.find_models(self._think_next)
         self.changed.emit()
@@ -228,7 +232,7 @@ class StoryWorker(QObject):
         if self.is_busy():
             self.think_timer.start(BUSY_MS)
             return
-        if self._ask_for_chapter() or self._ask_for_part() or self._ask_for_whole():
+        if self._ask_for_part() or self._ask_for_chapter() or self._ask_for_whole():
             self.changed.emit()
             return
         if self._is_loading_done():
@@ -272,47 +276,60 @@ class StoryWorker(QObject):
             if story.part_name(chapters) in self.store.parts or not self._have_notes(chapters):
                 continue
 
-            def answered(answer, chapters=chapters):
-                recap = story.read_recap_answer(answer)
-                if recap:
-                    self.store.save_part(chapters, recap)
-                    self._think_soon()
-                else:
-                    self.stop("The model gave no usable recap. Try another model.")
-            self._ask(story.part_request(self.model, chapters, self.store), answered)
+            name = story.part_name(chapters)
+            if name in self.given_up:
+                continue
+            self._ask_for_recap(name, story.part_request(self.model, chapters, self.store),
+                                lambda recap, answer, chapters=chapters: self.store.save_part(
+                                    chapters, recap, story.read_moments(answer, chapters)))
             return True
         return False
 
-    def _ask_for_whole(self) -> bool:
-        if not self.chapters or not self._have_notes(self.chapters):
-            return False
-        until = self.chapters[-1]
-        done = self.store.whole.get("until")
-        if done is not None:
-            newer = 0
-            for chapter in self.chapters:
-                if ch.is_newer(chapter, done):
-                    newer += 1
-            if newer < WHOLE_AFTER:
-                return False
-
-        recaps = []
-        rest = list(self.chapters)
-        for chapters in story.parts_of(self.chapters):
-            recaps.append(self.store.parts.get(story.part_name(chapters), ""))
-            rest = rest[len(chapters):]
-        for chapter in rest:
-            recaps.append(self.store.notes.get(chapter, {}).get("summary", ""))
-
+    def _ask_for_recap(self, name: str, request: dict, save, tries: int = 1):
+        """Try a few times, a bit differently each time. One that doesn't work
+        out doesn't keep the others from being written."""
         def answered(answer):
             recap = story.read_recap_answer(answer)
             if recap:
-                self.store.save_whole(recap, until)
-                self._think_soon()
+                save(recap, answer)
+            elif tries < RECAP_TRIES:
+                request["options"]["temperature"] = 0.2 + 0.3 * tries
+                self._ask_for_recap(name, request, save, tries + 1)
+                return
             else:
-                self.stop("The model gave no usable recap. Try another model.")
-        self._ask(story.whole_request(self.model, recaps), answered)
+                self.given_up.add(name)
+                self.message = "Some recaps didn't work out. You can press the button again to retry them."
+                self.store.save_bad_answer(name, answer)
+                if name == "now":
+                    save("", answer)
+            self._think_soon()
+        self._ask(request, answered)
+
+    def _ask_for_whole(self) -> bool:
+        """The long recap, section by section, and then how things stand."""
+        if not self.chapters or self.whole_done or not self._have_notes(self.chapters):
+            return False
+        if not self.store.needs_whole(self.chapters):
+            return False
+        for chapters in story.sections_of(self.chapters):
+            name = "section " + story.part_name(chapters)
+            if story.part_name(chapters) in self.store.sections or name in self.given_up:
+                continue
+            self._ask_for_recap(name, story.section_request(self.model, chapters, self.store),
+                                lambda recap, answer, chapters=chapters: self.store.save_section(chapters, recap))
+            return True
+        chapters = list(self.chapters)
+
+        def save(recap, answer):
+            self.store.save_whole(chapters, recap)
+            self.whole_done = True
+        self._ask_for_recap("now", story.now_request(self.model, chapters, self.store), save)
         return True
+
+    def writes_recaps(self) -> bool:
+        """True when only recaps are left to do."""
+        texts, notes, total = self.counts()
+        return self.running and notes == total
 
     def _have_notes(self, chapters: list) -> bool:
         """Chapters that couldn't be loaded don't count."""
