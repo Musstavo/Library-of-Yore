@@ -12,7 +12,7 @@ Built with Python and PyQt6 — stored locally, no database server required.
 [![PyQt6](https://img.shields.io/badge/PyQt6-6.4+-green.svg)](https://riverbankcomputing.com/software/pyqt)
 [![Storage](https://img.shields.io/badge/Storage-Local%20JSON-lightgrey.svg)]()
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.4.0-orange.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-2.5.0-orange.svg)](CHANGELOG.md)
 
 </div>
 
@@ -379,6 +379,12 @@ All data is stored **locally** — nothing leaves your machine, and no database 
 To add a new scraper site, inherit from `BaseScraper` in `scrapers/`, implement `scrape()`, and register it in `scrapers/__init__.py`.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for full details.
+
+### Contributors
+
+Thanks to everyone who has helped build Library of Yore:
+
+- [@Musstavo](https://github.com/Musstavo): Linux support ([#11](https://github.com/NurAbir/Library-of-Yore/pull/11)) and the option to quit when the window is closed ([#13](https://github.com/NurAbir/Library-of-Yore/pull/13)), both in 2.5.0
 
 ---
 

@@ -2,17 +2,24 @@
 
 All notable changes to Library of Yore.
 
-## [Unreleased]
+## [2.5.0] - 2026-12-24
+
+Linux support, and a choice of what closing the window does. Both were contributed by [@Musstavo](https://github.com/Musstavo). Thank you!
 
 ### Added
-- **Linux support from source** (#7): the README explains running, building and adding the app to the application menu (`tools/install_linux.sh`). CI now runs the tests and builds the app on Linux too.
-- **File -> Keep Running in Tray When Closed.** On by default, as before. Turn it off and closing the window quits the app.
+- **Linux support from source** (#7): the README explains running, building and adding the app to the application menu (`tools/install_linux.sh`). CI now runs the tests and builds the app on Linux too. By [@Musstavo](https://github.com/Musstavo) in [#11](https://github.com/NurAbir/Library-of-Yore/pull/11).
+- **File -> Keep Running in Tray When Closed.** On by default, as before. Turn it off and closing the window quits the app. By [@Musstavo](https://github.com/Musstavo) in [#13](https://github.com/NurAbir/Library-of-Yore/pull/13).
 
 ### Fixed
 - **Linux: the library is kept in `~/.local/share/LibraryOfYore`** instead of a Windows-style `~/AppData/Local` folder. A library already in the old folder stays in use.
 - **Linux: the packaged app no longer passes its own libraries on to the web browser**, which could stop links or the browser fallback from opening.
 - **Linux: "Start with Windows" is hidden**, since it could never be turned on there.
-- `build.py` reports the right file name on Linux.
+- **Linux: `build.py` reports the right file name.**
+
+All of these Linux fixes are by [@Musstavo](https://github.com/Musstavo) in [#11](https://github.com/NurAbir/Library-of-Yore/pull/11).
+
+### Changed
+- Version bumped to 2.5.0 everywhere (app, extension manifest, installer, README, manual and changelog).
 
 ## [2.4.0] - 2026-12-21
 

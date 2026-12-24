@@ -1,6 +1,6 @@
 # Library of Yore — User Manual
 
-**Version 2.4.0**
+**Version 2.5.0**
 
 A complete guide to installing, using, and troubleshooting Library of Yore, your personal desktop tracker for web novels and manga.
 
@@ -906,6 +906,8 @@ Make sure you replaced `scrapers/novelfire.py` with the v1.3.0 version and rebui
 
 **Happy Reading!**
 
-*Library of Yore v2.4.0*
+*Library of Yore v2.5.0*
+
+Linux support and the **Keep Running in Tray When Closed** option were contributed by [@Musstavo](https://github.com/Musstavo).
 
 </div>
