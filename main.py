@@ -12,7 +12,7 @@ else:
 os.environ.setdefault("LIBRARYOFYORE_BASE", BASE_DIR)
 
 
-def restore_library_path():
+def restore_library_path() -> None:
     """Give programs started by the packaged Linux app their normal libraries.
 
     PyInstaller points LD_LIBRARY_PATH at the app's own bundled libraries.
