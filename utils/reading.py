@@ -16,6 +16,7 @@ NUMBERED_SITES = ("novelfire.net", "novelphoenix.com", "freewebnovel.com")
 
 _BOOK_RE = re.compile(r"book-(\d+)-chapter-(\d+)", re.IGNORECASE)
 _CHAPTER_RE = re.compile(r"chapter[-_]?(\d+)(?:[-_](\d+)(?=$|[/?#.]))?", re.IGNORECASE)
+_LAST_NUMBER_RE = re.compile(r"-chapter-\d+$", re.IGNORECASE)
 _FLAME_TITLE_RE = re.compile(r" - Chapter (\d+(?:\.\d+)?) - Flame Comics\s*$", re.IGNORECASE)
 
 
@@ -65,9 +66,19 @@ def chapter_from_page(url: str, title: str = "") -> Tuple[Optional[str], bool]:
     return ch.parse_chapter(match.group(1)), False
 
 
-def chapter_url(source_url: str, chapter: Optional[str]) -> str:
-    """The link of a chapter, or "" if this site's links can't be worked out."""
-    if not chapter or not chapter.isdigit() or site_name(source_url) not in NUMBERED_SITES:
+def chapter_url(source_url: str, chapter: Optional[str], known_url: str = "") -> str:
+    """The link of a chapter, or "" if it can't be worked out.
+
+    Wuxiaworld's links start with an abbreviation of the title
+    ("atg-chapter-3"), so there it takes a known chapter link of the novel."""
+    if not chapter or not chapter.isdigit():
+        return ""
+    site = site_name(source_url)
+    if site == "wuxiaworld.com" and same_site(known_url, source_url):
+        if _BOOK_RE.search(known_url) is None and _LAST_NUMBER_RE.search(known_url):
+            return _LAST_NUMBER_RE.sub("-chapter-" + chapter, known_url)
+        return ""
+    if site not in NUMBERED_SITES:
         return ""
     from scrapers import get_scraper_for_url   # imported here: keeps this module light
     scraper = get_scraper_for_url(source_url)
@@ -90,7 +101,7 @@ def start_link(novel, position: Optional[dict]) -> Tuple[str, float]:
     chapter = novel.current_chapter
     if chapter is None:
         chapter = novel.next_chapter
-    url = chapter_url(novel.source_url, chapter)
+    url = chapter_url(novel.source_url, chapter, saved_url)
     if url:
         return url, 0.0
     if saved_url:

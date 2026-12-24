@@ -104,6 +104,7 @@ def load_config():
         "reader_block_ads": True,
         "reader_font_size": 20,
         "reader_width": 760,
+        "reader_theme": "Night",
     }
     if CONFIG_FILE.exists():
         try:

@@ -1,15 +1,14 @@
-// Runs inside the chapter page for the built-in reader (ui/reader_window.py).
-// It shows the chapter text of the page that is already open. It doesn't
-// load anything itself, so locked chapters stay locked.
+// Runs inside the site's page for the built-in reader (ui/reader_window.py),
+// and in the reader's own page for scrolling. It only copies text that is
+// already on the page, so locked chapters stay locked.
 (function () {
-    const ID = "loy-reader";
     const KEEP = new Set(["P", "BR", "EM", "I", "STRONG", "B", "U", "S", "SUP", "SUB", "HR",
         "H1", "H2", "H3", "H4", "H5", "H6", "BLOCKQUOTE", "PRE", "UL", "OL", "LI",
         "TABLE", "THEAD", "TBODY", "TR", "TD", "TH"]);
-    const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "IFRAME", "INS", "BUTTON", "FORM",
+    const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "IFRAME", "INS", "FORM",
         "INPUT", "SELECT", "TEXTAREA", "SVG", "VIDEO", "AUDIO", "NAV", "TEMPLATE"]);
     const MIN_TEXT = 300;
-    // The last chapter shown, for sites that change chapters without reloading
+    // The last chapter copied, for sites that change chapters without reloading
     let lastPage = "";
     let lastText = "";
 
@@ -17,12 +16,6 @@
         const style = getComputedStyle(element);
         return style.display === "none" || style.visibility === "hidden"
             || parseFloat(style.fontSize) === 0;
-    }
-
-    function showPage() {
-        const old = document.getElementById(ID);
-        if (old) { old.remove(); }
-        if (document.body) { document.body.style.removeProperty("display"); }
     }
 
     // The element whose own paragraphs hold the most text
@@ -48,8 +41,8 @@
         return best;
     }
 
-    function findTitle() {
-        for (const heading of document.querySelectorAll("h1, h2, h3, .chapter-title")) {
+    function findHeading() {
+        for (const heading of document.querySelectorAll("h1, h2, h3, h4, .chapter-title")) {
             for (const line of heading.innerText.split("\n")) {
                 const text = line.trim();
                 if (/chapter\s*\d/i.test(text) && text.length < 200) { return text; }
@@ -67,8 +60,20 @@
         }
     }
 
-    // Copies text and simple formatting, never the page's own elements
-    function copyInto(target, source) {
+    // Buttons hold words in some paragraphs, and comment counts in others
+    function isUselessButton(node) {
+        return node.tagName === "BUTTON"
+            && (!node.closest("p") || /^[\d\s+]*$/.test(node.textContent));
+    }
+
+    // A box between paragraphs is an ad unless it holds real text blocks
+    function isAdBox(node) {
+        return node.tagName === "DIV" && (node.querySelector("iframe, ins") !== null
+            || node.querySelector("p, table, li, blockquote, img") === null);
+    }
+
+    // Copies text and simple formatting into new elements without attributes
+    function copyInto(target, source, chapter) {
         for (const node of source.childNodes) {
             if (node.nodeType === Node.TEXT_NODE) {
                 target.appendChild(document.createTextNode(node.textContent));
@@ -76,83 +81,28 @@
             }
             if (node.nodeType !== Node.ELEMENT_NODE) { continue; }
             const tag = node.tagName.toUpperCase();
-            if (SKIP.has(tag) || (tag !== "BR" && isHidden(node))) { continue; }
+            if (SKIP.has(tag) || isUselessButton(node)) { continue; }
+            if (tag !== "BR" && isHidden(node)) { continue; }
+            if (source === chapter && isAdBox(node)) { continue; }
             if (tag === "IMG") {
-                if (node.currentSrc && sameSite(node.currentSrc)) {
+                if (/^https:/.test(node.currentSrc) && sameSite(node.currentSrc)) {
                     const image = document.createElement("img");
-                    image.src = node.currentSrc;
-                    image.alt = node.alt;
-                    image.style.maxWidth = "100%";
+                    image.setAttribute("src", node.currentSrc);
+                    image.setAttribute("alt", node.alt);
                     target.appendChild(image);
                 }
                 continue;
             }
-            // Boxes between paragraphs are ads unless they hold real text blocks
-            if (tag === "DIV" && (node.querySelector("iframe, ins")
-                    || !node.querySelector("p, table, li, blockquote, img"))) {
-                if (source.dataset.loyBox === "1") { continue; }
+            if (!KEEP.has(tag)) {
+                copyInto(target, node, chapter);
+                continue;
             }
-            if (KEEP.has(tag)) {
-                const copy = document.createElement(tag);
-                copyInto(copy, node);
-                const empty = !copy.textContent.trim() && !copy.querySelector("img, hr");
-                if (empty && tag !== "BR" && tag !== "HR") { continue; }
-                target.appendChild(copy);
-            } else {
-                copyInto(target, node);
-            }
+            const copy = document.createElement(tag);
+            copyInto(copy, node, chapter);
+            const empty = !copy.textContent.trim() && !copy.querySelector("img, hr");
+            if (empty && tag !== "BR" && tag !== "HR") { continue; }
+            target.appendChild(copy);
         }
-    }
-
-    function applyStyle(reader, options) {
-        const column = reader.firstElementChild;
-        column.style.maxWidth = options.width + "px";
-        column.style.fontSize = options.fontSize + "px";
-    }
-
-    function show(options) {
-        const existing = document.getElementById(ID);
-        if (existing && existing.dataset.page === location.href) {
-            applyStyle(existing, options);
-            return true;
-        }
-        showPage();
-        const chapter = findChapter();
-        if (!chapter) { return false; }
-
-        const reader = document.createElement("div");
-        reader.id = ID;
-        reader.dataset.page = location.href;
-        reader.style.cssText = "position:fixed; inset:0; z-index:2147483647; overflow:auto; text-align:left;"
-            + "outline:none; color-scheme:dark;";
-        reader.style.scrollbarColor = options.scrollbar + " " + options.background;
-        reader.style.background = options.background;
-        reader.style.color = options.color;
-
-        const column = document.createElement("div");
-        column.style.cssText = "margin:0 auto; padding:48px 24px 120px; line-height:1.75; font-family:serif;";
-        reader.appendChild(column);
-
-        const title = document.createElement("h1");
-        title.textContent = findTitle();
-        title.style.cssText = "font-size:1.4em; line-height:1.4; margin:0 0 1.6em; font-family:inherit;";
-        title.style.color = options.accent;
-        column.appendChild(title);
-
-        chapter.dataset.loyBox = "1";
-        copyInto(column, chapter);
-        delete chapter.dataset.loyBox;
-        for (const paragraph of column.querySelectorAll("p")) {
-            paragraph.style.cssText = "margin:0 0 1.1em; color:inherit; font:inherit;";
-        }
-
-        applyStyle(reader, options);
-        document.documentElement.appendChild(reader);
-        // Hide the page itself, or its own menus can show on top
-        document.body.style.setProperty("display", "none", "important");
-        reader.tabIndex = -1;
-        reader.focus();
-        return true;
     }
 
     function hideAds(selectors) {
@@ -165,36 +115,47 @@
             }
         }
         document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-    }
 
-    function scroller() {
-        return document.getElementById(ID) || document.scrollingElement;
+        // Pop-up ads attach themselves next to the page's body
+        function hideExtras() {
+            for (const element of document.documentElement.children) {
+                if (element.tagName !== "HEAD" && element.tagName !== "BODY") {
+                    element.style.setProperty("display", "none", "important");
+                }
+            }
+        }
+        hideExtras();
+        new MutationObserver(hideExtras).observe(document.documentElement, { childList: true });
     }
 
     window.loyReader = {
-        update(options) {
+        // The chapter on this page as clean HTML ("" if there is none)
+        read(options) {
+            const answer = { url: location.href, title: document.title, heading: "", html: "" };
             if (options.selectors.length && window.loyAdsHidden !== true) {
                 window.loyAdsHidden = true;
                 hideAds(options.selectors);
             }
-            let shown = false;
-            if (document.readyState !== "loading" && document.body) {
-                if (options.readerMode) {
-                    shown = show(options);
-                } else {
-                    showPage();
-                }
-            }
-            return { url: location.href, title: document.title, shown: shown,
-                hasText: shown || (document.readyState !== "loading" && findChapter() !== null) };
+            if (document.readyState === "loading" || !document.body) { return answer; }
+            const chapter = findChapter();
+            if (!chapter) { return answer; }
+
+            const column = document.createElement("div");
+            copyInto(column, chapter, chapter);
+            answer.heading = findHeading();
+            // Some sites repeat the title as the first line
+            const first = column.firstElementChild;
+            if (first && first.textContent.trim() === answer.heading) { first.remove(); }
+            answer.html = column.innerHTML;
+            return answer;
         },
         scroll() {
-            const box = scroller();
+            const box = document.scrollingElement;
             const range = box ? box.scrollHeight - box.clientHeight : 0;
             return { url: location.href, scroll: range > 0 ? box.scrollTop / range : 0 };
         },
         scrollTo(part) {
-            const box = scroller();
+            const box = document.scrollingElement;
             if (box) { box.scrollTop = part * (box.scrollHeight - box.clientHeight); }
         },
         // Clicks the site's own next/previous chapter link

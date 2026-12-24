@@ -7,7 +7,7 @@ All notable changes to Library of Yore.
 ### Added
 - **Linux support from source** (#7): the README explains running, building and adding the app to the application menu (`tools/install_linux.sh`). CI now runs the tests and builds the app on Linux too.
 - **File -> Keep Running in Tray When Closed.** On by default, as before. Turn it off and closing the window quits the app.
-- **Built-in reader** (#8): **Read** on a novel's card opens the chapter you're on inside the app. It loads the site's own page and shows its text without the rest of the page, with previous/next buttons, text size and column width. Going on to the next chapter updates your progress, and the reader remembers where you stopped. Ads on the sites' pages are blocked with the EasyList filter list. Needs the new `PyQt6-WebEngine` and `adblock` packages.
+- **Built-in reader** (#8): **Read** on a novel's card opens the chapter you're on inside the app. It loads the site's own page and shows its text without the rest of the page, with previous/next buttons, text size, column width and seven color themes. Going on to the next chapter updates your progress, and the reader remembers where you stopped. Ads on the sites' pages are blocked with the EasyList filter list. Needs the new `PyQt6-WebEngine` and `adblock` packages.
 
 ### Fixed
 - **Linux: the library is kept in `~/.local/share/LibraryOfYore`** instead of a Windows-style `~/AppData/Local` folder. A library already in the old folder stays in use.

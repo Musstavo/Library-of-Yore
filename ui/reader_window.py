@@ -1,21 +1,28 @@
-"""Built-in reader: opens a chapter's own page and shows it as clean text.
+"""Built-in reader: opens a chapter's own page and shows its text.
+
+There are two pages. The site's page is loaded as in any browser. In reader
+mode it stays hidden, and the chapter's text is copied to a second page that
+runs none of the site's scripts, so nothing the site adds can cover the text.
 
 Needs the PyQt6-WebEngine package. Import this module only when the reader is
 opened, because loading the browser engine is slow.
 """
+import html
 import json
 import threading
 import webbrowser
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QAction, QIcon, QKeySequence
+from PyQt6.QtGui import QAction, QActionGroup, QColor, QIcon, QKeySequence
 from PyQt6.QtWebEngineCore import (
-    QWebEnginePage, QWebEngineProfile, QWebEngineScript, QWebEngineUrlRequestInfo,
-    QWebEngineUrlRequestInterceptor
+    QWebEnginePage, QWebEngineProfile, QWebEngineScript, QWebEngineSettings,
+    QWebEngineUrlRequestInfo, QWebEngineUrlRequestInterceptor
 )
 from PyQt6.QtWebEngineWidgets import QWebEngineView
-from PyQt6.QtWidgets import QLabel, QMainWindow, QSizePolicy, QToolBar, QWidget
+from PyQt6.QtWidgets import (
+    QLabel, QMainWindow, QMenu, QSizePolicy, QStackedWidget, QToolBar, QToolButton, QWidget
+)
 
 from config import APP_DATA_DIR, get_asset_path, load_config, save_config
 from ui import theme
@@ -28,10 +35,42 @@ SCRIPT_FILE = Path(__file__).with_name("reader_script.js")
 
 FONT_SIZES = (14, 36)
 WIDTHS = (480, 1400)
+DEFAULT_FONT_SIZE = 20
+DEFAULT_WIDTH = 760
 CHECK_MS = 300            # how often to look for the chapter text while a page loads
+NOT_A_CHAPTER_AFTER = 4   # checks before a page without a chapter number is shown
 SHOW_PAGE_AFTER = 20      # checks without text before the page itself is shown
 STOP_CHECKING_AFTER = 200
 SCROLL_CHECK_MS = 2000
+
+# name: (background, text, title)
+THEMES = {
+    "Night": ("#12141a", "#d5d7db", "#d8b04a"),
+    "Black": ("#000000", "#b9bdc5", "#d8b04a"),
+    "Nord": ("#2e3440", "#d8dee9", "#88c0d0"),
+    "Forest": ("#17211b", "#cbd6cb", "#8fbf8a"),
+    "Plum": ("#1f1a26", "#d8cfe2", "#c39ae0"),
+    "Sepia": ("#f1e7d0", "#45371f", "#8a4413"),
+    "Paper": ("#fafaf7", "#2a2a2a", "#7a5200"),
+}
+DEFAULT_THEME = "Night"
+
+TEXT_PAGE = """<!doctype html>
+<html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src https:; style-src 'unsafe-inline'">
+<style>
+:root {{ {variables} }}
+html {{ background: var(--background); scrollbar-color: var(--scrollbar) var(--background); }}
+body {{ max-width: var(--width); margin: 0 auto; padding: 48px 24px 120px; color: var(--text);
+       font-family: serif; font-size: var(--size); line-height: 1.75; overflow-wrap: break-word; }}
+h1.chapter {{ color: var(--title); font-size: 1.4em; font-weight: 500; line-height: 1.4; margin: 0 0 1.6em; }}
+p {{ margin: 0 0 1.1em; }}
+img {{ max-width: 100%; }}
+td, th {{ border: 1px solid var(--scrollbar); padding: 4px 10px; }}
+table {{ border-collapse: collapse; margin: 0 0 1.1em; }}
+</style></head>
+<body><h1 class="chapter">{heading}</h1>{chapter}</body></html>"""
 
 _KINDS = {
     QWebEngineUrlRequestInfo.ResourceType.ResourceTypeSubFrame: "sub_frame",
@@ -107,14 +146,18 @@ class ReaderWindow(QMainWindow):
         self.scroll = 0.0
         self.restore_scroll = 0.0
         self.page_url = ""         # the page whose chapter is open
+        self.loading = False
         self.checks = 0
         self.closing = False
         self.filter_thread = None
         self.positions = reading.ReadingPositions(POSITIONS_FILE)
 
         cfg = load_config()
-        self.font_size = _limit(cfg.get("reader_font_size"), 20, FONT_SIZES)
-        self.text_width = _limit(cfg.get("reader_width"), 760, WIDTHS)
+        self.font_size = _limit(cfg.get("reader_font_size"), DEFAULT_FONT_SIZE, FONT_SIZES)
+        self.text_width = _limit(cfg.get("reader_width"), DEFAULT_WIDTH, WIDTHS)
+        self.theme_name = cfg.get("reader_theme")
+        if self.theme_name not in THEMES:
+            self.theme_name = DEFAULT_THEME
 
         self.setWindowIcon(QIcon(get_asset_path("logo.ico")))
         self.resize(1100, 900)
@@ -126,6 +169,7 @@ class ReaderWindow(QMainWindow):
             QToolButton:hover {{ background: {theme.BG_SURFACE_3}; }}
             QToolButton:checked {{ color: {theme.ACCENT}; background: {theme.BG_SURFACE_3}; }}
             QToolButton:disabled {{ color: {theme.TEXT_MUTED}; }}
+            QToolButton::menu-indicator {{ image: none; }}
         """)
 
         self.check_timer = QTimer(self)
@@ -154,20 +198,34 @@ class ReaderWindow(QMainWindow):
         script.setWorldId(QWebEngineScript.ScriptWorldId.ApplicationWorld)
         self.profile.scripts().insert(script)
 
-        self.view = QWebEngineView(self)
+        self.view = QWebEngineView()
         self.page = ReaderPage(self.profile, self.view)
-        self.page.setBackgroundColor(Qt.GlobalColor.black)
         self.view.setPage(self.page)
-        self.setCentralWidget(self.view)
         self.page.urlChanged.connect(self._page_changed)
         self.page.loadFinished.connect(self._page_loaded)
         self.page.left_site.connect(self._show_blocked_link)
 
-        # Covers the page until its text is ready, so ads don't flash up
-        self.cover = QLabel("Loading chapter\u2026", self.view)
+        self.text_view = QWebEngineView()
+        self.text_view.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
+        self.text_page = QWebEnginePage(self.profile, self.text_view)
+        self.text_view.setPage(self.text_page)
+        self.text_page.loadFinished.connect(self._text_loaded)
+
+        smooth = QWebEngineSettings.WebAttribute.ScrollAnimatorEnabled
+        self.page.settings().setAttribute(smooth, True)
+        self.text_page.settings().setAttribute(smooth, True)
+        self.text_page.settings().setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, False)
+
+        # Shown until the text is ready, so ads don't flash up
+        self.cover = QLabel("Loading chapter\u2026")
         self.cover.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.cover.setStyleSheet(f"background: {theme.BG_BASE}; color: {theme.TEXT_MUTED}; font-size: 15px;")
-        self.cover.hide()
+
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self.cover)
+        self.stack.addWidget(self.view)
+        self.stack.addWidget(self.text_view)
+        self.setCentralWidget(self.stack)
+        self._color_window()
 
     def _add_action(self, bar, text, slot, tip, keys=None):
         action = QAction(text, self)
@@ -202,6 +260,8 @@ class ReaderWindow(QMainWindow):
         self._add_action(bar, "A+", lambda: self._change_font(1), "Larger text (Ctrl+=)", "Ctrl+=")
         self._add_action(bar, "Narrower", lambda: self._change_width(-80), "Narrower text column")
         self._add_action(bar, "Wider", lambda: self._change_width(80), "Wider text column")
+        self._add_action(bar, "Reset", self._reset_text, "Back to the normal text size and width")
+        self._add_theme_menu(bar)
         bar.addSeparator()
         self.ads_action = self._add_switch(
             bar, "Block ads", self.interceptor.enabled, self._set_block_ads,
@@ -221,6 +281,23 @@ class ReaderWindow(QMainWindow):
         self.progress_action = self._add_action(
             bar, "Set as my progress", self._set_progress, "Save this chapter as where you are")
         self.progress_action.setVisible(False)
+
+    def _add_theme_menu(self, bar):
+        menu = QMenu(self)
+        group = QActionGroup(self)
+        for name in THEMES:
+            action = QAction(name, self)
+            action.setCheckable(True)
+            action.setChecked(name == self.theme_name)
+            action.triggered.connect(lambda checked=False, chosen=name: self._set_theme(chosen))
+            group.addAction(action)
+            menu.addAction(action)
+        self.theme_button = QToolButton()
+        self.theme_button.setText("Theme \u25be")
+        self.theme_button.setToolTip("Colors of the reader")
+        self.theme_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.theme_button.setMenu(menu)
+        bar.addWidget(self.theme_button)
 
     # Opening pages
 
@@ -250,64 +327,113 @@ class ReaderWindow(QMainWindow):
         self.scroll = 0.0
         self.page_url = ""
         self.progress_action.setVisible(False)
-        self.chapter_label.setText("Loading\u2026")
         self.checks = 0
-        if self.reader_action.isChecked():
-            self._show_cover()
+        self.loading = True
+        self.chapter_label.setText("Loading\u2026")
+        self._show_view()
         self.check_timer.start()
 
     def _page_loaded(self, ok):
         if not ok and not self.closing and not self.page_url:
-            self.cover.hide()
+            self._stop_loading()
             self.statusBar().showMessage("The page didn't finish loading. Check your connection.", 8000)
+
+    def _stop_loading(self):
+        self.loading = False
+        if not self.page_url:
+            self.chapter_label.setText("")
+        self._show_view()
+
+    def _show_view(self):
+        """The text in reader mode, a cover while it loads, else the site."""
+        reader_mode = self.reader_action.isChecked()
+        self.page.setAudioMuted(reader_mode)
+        if not reader_mode:
+            wanted = self.view
+        elif self.page_url:
+            wanted = self.text_view
+        elif self.loading:
+            wanted = self.cover
+        else:
+            wanted = self.view
+        if self.stack.currentWidget() is not wanted:
+            self.stack.setCurrentWidget(wanted)
+            if wanted is not self.cover:
+                wanted.setFocus()
 
     def _check_page(self):
         self.checks += 1
         if self.checks == SHOW_PAGE_AFTER:
             # No text yet: the page may be asking something, so show it
-            self.cover.hide()
+            self._stop_loading()
         if self.checks > STOP_CHECKING_AFTER:
             self.check_timer.stop()
-            self.cover.hide()
             return
-        self._run_update()
-
-    def _run_update(self):
         url = self.page.url().toString()
         selectors = []
         if self.interceptor.enabled:
             selectors = self.blocker.hidden_selectors(url)
-        options = {
-            "readerMode": self.reader_action.isChecked(),
-            "fontSize": self.font_size,
-            "width": self.text_width,
-            "background": theme.BG_BASE,
-            "color": "#d5d7db",
-            "accent": theme.ACCENT,
-            "scrollbar": theme.BORDER_STRONG,
-            "selectors": selectors,
-        }
-        self._run_script("window.loyReader ? loyReader.update(" + json.dumps(options) + ") : null",
-                         self._page_checked)
+        self._run_script(self.page, "window.loyReader ? loyReader.read("
+                         + json.dumps({"selectors": selectors}) + ") : null", self._page_checked)
 
     def _page_checked(self, result):
-        if self.closing or not result:
+        if self.closing or not result or self.page_url:
             return
         # An answer from the page being left must not count for the new one
         if not _same_page(result["url"], self.page.url().toString()):
             return
-        if not result["hasText"]:
+        # A novel's own page has text too, but you pick a chapter there
+        chapter, _ = reading.chapter_from_page(result["url"], result["title"])
+        if chapter is None:
+            if self.checks >= NOT_A_CHAPTER_AFTER and self.loading:
+                self._stop_loading()
+            return
+        if not result["html"]:
             return
         self.check_timer.stop()
-        self.cover.hide()
-        if self.page_url:
-            return
+        self.loading = False
         self.page_url = result["url"]
+        self.text_page.setHtml(self._text_document(result), QUrl(result["url"]))
+        self._show_view()
+        self._chapter_opened(result["url"], result["title"])
+
+    def _text_document(self, result: dict) -> str:
+        variables = ""
+        for name, value in self._style_values().items():
+            variables += f"{name}: {value}; "
+        return TEXT_PAGE.format(variables=variables, heading=html.escape(result["heading"]),
+                                chapter=result["html"])
+
+    def _style_values(self) -> dict:
+        background, text, title = THEMES[self.theme_name]
+        return {
+            "--background": background,
+            "--text": text,
+            "--title": title,
+            "--scrollbar": _mix(background, text, 0.3),
+            "--size": f"{self.font_size}px",
+            "--width": f"{self.text_width}px",
+        }
+
+    def _apply_style(self):
+        code = ""
+        for name, value in self._style_values().items():
+            code += f"document.documentElement.style.setProperty({json.dumps(name)}, {json.dumps(value)});"
+        self._run_script(self.text_page, code)
+        self._color_window()
+
+    def _color_window(self):
+        background, text, _ = THEMES[self.theme_name]
+        self.text_page.setBackgroundColor(QColor(background))
+        self.cover.setStyleSheet(f"background: {background}; color: {text}; font-size: 15px;")
+
+    def _text_loaded(self, ok):
+        if self.closing or not self.page_url:
+            return
         if self.restore_scroll > 0:
-            self._run_script("loyReader.scrollTo(" + json.dumps(self.restore_scroll) + ")")
+            self._run_script(self.text_page, "loyReader.scrollTo(" + json.dumps(self.restore_scroll) + ")")
             self.scroll = self.restore_scroll
         self.restore_scroll = 0.0
-        self._chapter_opened(result["url"], result["title"])
 
     # Progress
 
@@ -354,7 +480,8 @@ class ReaderWindow(QMainWindow):
 
     def _read_scroll(self):
         if self.page_url and self.isVisible():
-            self._run_script("window.loyReader ? loyReader.scroll() : null", self._scroll_read)
+            page = self.text_page if self.reader_action.isChecked() else self.page
+            self._run_script(page, "window.loyReader ? loyReader.scroll() : null", self._scroll_read)
 
     def _scroll_read(self, result):
         if result and _same_page(result["url"], self.page_url):
@@ -376,7 +503,8 @@ class ReaderWindow(QMainWindow):
         def answered(found):
             if not found and not self.closing:
                 self._open_neighbour(direction)
-        self._run_script("window.loyReader ? loyReader.follow(" + json.dumps(direction) + ") : false", answered)
+        self._run_script(self.page, "window.loyReader ? loyReader.follow(" + json.dumps(direction) + ") : false",
+                         answered)
 
     def _open_neighbour(self, direction: str):
         """Without a link on the page, work the next chapter's link out."""
@@ -388,7 +516,7 @@ class ReaderWindow(QMainWindow):
                 number = int(self.chapter) - 1
             last = novel.latest_chapter
             if number >= 1 and (last is None or not ch.is_newer(str(number), last)):
-                url = reading.chapter_url(novel.source_url, str(number))
+                url = reading.chapter_url(novel.source_url, str(number), self.page_url)
         if url:
             self.view.setUrl(QUrl(url))
         else:
@@ -396,23 +524,40 @@ class ReaderWindow(QMainWindow):
 
     def _set_reader_mode(self, enabled: bool):
         _save_setting("reader_mode", enabled)
-        self._run_update()
+        self._show_view()
 
     def _set_block_ads(self, enabled: bool):
         _save_setting("reader_block_ads", enabled)
         self.interceptor.enabled = enabled
         self._update_filters()
+        self.page_url = ""         # read the page again once it has reloaded
+        self.checks = 0
+        self.loading = True
+        self._show_view()
         self.view.reload()
+        self.check_timer.start()
 
     def _change_font(self, step: int):
-        self.font_size = _limit(self.font_size + step, 20, FONT_SIZES)
+        self.font_size = _limit(self.font_size + step, DEFAULT_FONT_SIZE, FONT_SIZES)
         _save_setting("reader_font_size", self.font_size)
-        self._run_update()
+        self._apply_style()
 
     def _change_width(self, step: int):
-        self.text_width = _limit(self.text_width + step, 760, WIDTHS)
+        self.text_width = _limit(self.text_width + step, DEFAULT_WIDTH, WIDTHS)
         _save_setting("reader_width", self.text_width)
-        self._run_update()
+        self._apply_style()
+
+    def _reset_text(self):
+        self.font_size = DEFAULT_FONT_SIZE
+        self.text_width = DEFAULT_WIDTH
+        _save_setting("reader_font_size", self.font_size)
+        _save_setting("reader_width", self.text_width)
+        self._apply_style()
+
+    def _set_theme(self, name: str):
+        self.theme_name = name
+        _save_setting("reader_theme", name)
+        self._apply_style()
 
     def _open_in_browser(self):
         webbrowser.open(self.page.url().toString())
@@ -437,30 +582,23 @@ class ReaderWindow(QMainWindow):
 
     # Window
 
-    def _run_script(self, code: str, callback=None):
+    def _run_script(self, page, code: str, callback=None):
         world = QWebEngineScript.ScriptWorldId.ApplicationWorld.value
         if callback is None:
-            self.page.runJavaScript(code, world)
+            page.runJavaScript(code, world)
         else:
-            self.page.runJavaScript(code, world, callback)
-
-    def _show_cover(self):
-        self.cover.setGeometry(self.view.rect())
-        self.cover.show()
-        self.cover.raise_()
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self.cover.setGeometry(self.view.rect())
+            page.runJavaScript(code, world, callback)
 
     def closeEvent(self, event):
         self.closing = True
         self.check_timer.stop()
         self.scroll_timer.stop()
         self._save_position()
-        # The page has to go before its profile
+        # The pages have to go before their profile
         self.view.setPage(None)
+        self.text_view.setPage(None)
         self.page.deleteLater()
+        self.text_page.deleteLater()
         event.accept()
         self.deleteLater()
 
@@ -471,6 +609,16 @@ def _limit(value, default: int, limits: tuple) -> int:
     except (TypeError, ValueError):
         number = default
     return max(limits[0], min(limits[1], number))
+
+
+def _mix(first: str, second: str, part: float) -> str:
+    """The color this far on the way from the first "#rrggbb" to the second."""
+    mixed = "#"
+    for i in (1, 3, 5):
+        a = int(first[i:i + 2], 16)
+        b = int(second[i:i + 2], 16)
+        mixed += f"{round(a + (b - a) * part):02x}"
+    return mixed
 
 
 def _save_setting(key: str, value) -> None:

@@ -39,6 +39,16 @@ def test_chapter_url_only_where_links_are_numbered():
     assert reading.chapter_url("https://www.wuxiaworld.com/novel/atg", "8") == ""
 
 
+def test_wuxiaworld_links_are_made_from_a_known_one():
+    page = "https://www.wuxiaworld.com/novel/atg"
+    known = page + "/atg-chapter-3"
+    assert reading.chapter_url(page, "8", known) == page + "/atg-chapter-8"
+    assert reading.chapter_url(page, "8", page + "/cd-book-2-chapter-3") == ""
+    position = {"url": known, "chapter": "3", "scroll": 0.4}
+    novel = make_novel(source_url=page, current_chapter="9")
+    assert reading.start_link(novel, position) == (page + "/atg-chapter-9", 0.0)
+
+
 def test_same_site_is_not_fooled_by_similar_names():
     assert reading.same_site("https://www.novelfire.net/a", "https://novelfire.net")
     assert not reading.same_site("https://novelfire.net.evil.example", "https://novelfire.net")
