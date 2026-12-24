@@ -315,6 +315,7 @@ The next chapter is loaded in the background while you read, so **Next** opens i
 
 - **Story so far**: a short version of everything, the last ten chapters one by one, and a recap for every 25 chapters.
 - **Characters**: what everyone did, chapter by chapter, and where their name stands in the text. You can also **right-click a paragraph** and choose **Who is…?**
+- **Listen** reads the story so far out loud with the narrator's voice, like a "previously on". The small **Listen** next to a heading starts there.
 - Click a chapter number to open that chapter. Your progress stays where it is.
 
 The notes are written once, by an AI model on your own computer, and kept in `story` in the app's data folder. This needs [Ollama](https://ollama.com) and a model, for example `ollama pull qwen3.5:9b` for a graphics card with 12 GB. Without it, chapters are still collected and you can search them for a name.

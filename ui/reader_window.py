@@ -154,6 +154,7 @@ class ReaderWindow(QMainWindow):
         self.early_checks = 0
         self.listener = None       # made by the first Listen
         self.listening = False
+        self.telling = False       # True while the Story window's recap is read instead
         self.closing = False
         self.filter_thread = None
         self.positions = reading.ReadingPositions(POSITIONS_FILE)
@@ -247,7 +248,7 @@ class ReaderWindow(QMainWindow):
         self.story_page.setAudioMuted(True)
         self.story_view.setPage(self.story_page)
         self.story_worker = StoryWorker(
-            self.story_page, self._read_page, lambda: self.listening and not self.pause_action.isChecked(), self)
+            self.story_page, self._read_page, self._is_voice_busy, self)
         self.story_window = None       # made when it is first opened
         self.story_store = None
 
@@ -554,6 +555,9 @@ class ReaderWindow(QMainWindow):
         if self.story_window is None:
             self.story_window = StoryWindow(self.story_worker, self)
             self.story_window.chapter_wanted.connect(self._open_chapter)
+            self.story_window.tell_wanted.connect(self._tell_story)
+            self.story_window.tell_paused.connect(self._pause_story)
+            self.story_window.tell_stopped.connect(self._stop_telling)
         self.story_window.show()
         self.story_window.set_novel(novel, self.story_store)
         self.story_window.raise_()
@@ -561,6 +565,32 @@ class ReaderWindow(QMainWindow):
         if name:
             self.story_window.tabs.setCurrentIndex(1)
             self.story_window.show_person(name)
+
+    def _is_voice_busy(self) -> bool:
+        if self.telling:
+            return not self.listener.paused
+        return self.listening and not self.pause_action.isChecked()
+
+    def _tell_story(self, script: list):
+        """Read the recap out loud, instead of the chapter."""
+        self._stop_listening()
+        if self.listener is None and not self._make_listener():
+            return
+        self.listener.folder = listening.find_paradox(str(load_config().get("paradox_folder") or ""))
+        self.telling = True
+        self.told = script
+        self.story_window.set_telling(True)
+        self.listener.start(script)
+
+    def _pause_story(self, paused: bool):
+        if self.telling:
+            self.listener.set_paused(paused)
+
+    def _stop_telling(self):
+        if self.telling:
+            self.telling = False
+            self.listener.clear()
+            self.story_window.set_telling(False)
 
     def _show_names(self, number: int):
         """Right click on a paragraph: who is mentioned in it?"""
@@ -746,6 +776,7 @@ class ReaderWindow(QMainWindow):
         if not enabled:
             self._stop_listening()
             return
+        self._stop_telling()
         if not self.page_url:
             self._stop_listening("Open a chapter first.")
             return
@@ -771,13 +802,25 @@ class ReaderWindow(QMainWindow):
         narrator, others = self._readers()
         self.listener = Listener(port, narrator, self)
         self.listener.others = others
-        self.listener.reading.connect(lambda number: self._call_text("speak", number))
-        self.listener.status.connect(self.listen_label.setText)
+        self.listener.reading.connect(self._show_spoken)
+        self.listener.status.connect(self._show_listen_status)
         self.listener.finished.connect(self._chapter_read)
         self.listener.failed.connect(self._listening_failed)
         self.listener.paradox_missing.connect(self._ask_for_paradox)
         self.listener.voices_found.connect(self._show_voices)
         return True
+
+    def _show_spoken(self, number: int):
+        if self.telling:
+            self.story_window.show_spoken(number)
+        else:
+            self._call_text("speak", number)
+
+    def _show_listen_status(self, text: str):
+        if self.telling:
+            self.story_window.tell_status.setText(text)
+        else:
+            self.listen_label.setText(text)
 
     def _read_chapter(self, block):
         if not self.script:
@@ -808,6 +851,9 @@ class ReaderWindow(QMainWindow):
             self.listener.jump(number)
 
     def _chapter_read(self):
+        if self.telling:
+            self._stop_telling()
+            return
         if self.continue_action.isChecked():
             self.listen_label.setText("Next chapter\u2026")
             self.go_next()
@@ -815,6 +861,7 @@ class ReaderWindow(QMainWindow):
             self._stop_listening()
 
     def _stop_listening(self, message: str = ""):
+        self._stop_telling()
         self.listening = False
         if self.listener is not None:
             self.listener.clear()
@@ -831,6 +878,7 @@ class ReaderWindow(QMainWindow):
         QMessageBox.warning(self, "Can't Read Out Loud", message)
 
     def _ask_for_paradox(self):
+        was_telling = self.telling
         self._stop_listening()
         box = QMessageBox(self)
         box.setWindowTitle("Paradox Not Found")
@@ -853,7 +901,10 @@ class ReaderWindow(QMainWindow):
                     "and the .venv folder that Paradox's setup makes.")
                 return
             _save_setting("paradox_folder", folder)
-            self.listen_action.setChecked(True)
+            if was_telling:
+                self._tell_story(self.told)
+            else:
+                self.listen_action.setChecked(True)
 
     def _set_paused(self, paused: bool):
         self.pause_action.setText("Resume" if paused else "Pause")

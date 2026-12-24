@@ -292,3 +292,74 @@ def test_without_ollama_chapters_are_still_collected(worker, monkeypatch):
     assert wait_until(lambda: not worker.running)
     assert worker.needs_ollama
     assert worker.counts() == (2, 0, 2)
+
+
+@pytest.fixture
+def window(worker):
+    from ui.story_window import StoryWindow
+    window = StoryWindow(worker)
+    yield window
+    window.close()
+
+
+def fill(store):
+    for number in range(1, 5):
+        store.save_notes(str(number), {"summary": f"It <rained>\non day {number}.", "characters": []})
+    store.save_whole("First part.\n\nSecond part.", "4")
+
+
+def test_recap_is_read_paragraph_by_paragraph(window, worker):
+    fill(worker.store)
+    window.show()
+    window.set_novel(worker.novel, worker.store)
+    told = []
+    window.tell_wanted.connect(told.append)
+    window.listen_button.click()
+    assert told[0][:4] == [
+        (0, "In short, up to chapter 4.", "narrator"), (1, "First part.", "narrator"),
+        (2, "Second part.", "narrator"), (3, "Where you stopped.", "narrator")]
+    assert told[0][4] == (4, "Chapter 1. It <rained> on day 1.", "narrator")
+    # each piece is one paragraph on the page, so the right one is marked
+    document = window.recap.document()
+    assert document.blockCount() == len(window.pieces)
+    assert document.findBlockByNumber(2).text() == "Second part."
+    assert document.findBlockByNumber(5).text() == "Ch. 2 It <rained> on day 2."
+
+    window.set_telling(True)
+    window.show_spoken(5)
+    assert window.recap.extraSelections()[0].cursor.selectedText() == "Ch. 2 It <rained> on day 2."
+    worker.store.save_whole("Changed.", "4")
+    window.refresh()
+    assert "Changed." not in window.recap.toPlainText()   # not while it's read
+    window.set_telling(False)
+    assert "Changed." in window.recap.toPlainText()
+    assert window.recap.extraSelections() == []
+
+
+def test_listen_from_a_heading(window, worker):
+    from PyQt6.QtCore import QUrl
+    fill(worker.store)
+    window.show()
+    window.set_novel(worker.novel, worker.store)
+    told = []
+    window.tell_wanted.connect(told.append)
+    window._open_link(QUrl("listen:3"))
+    assert told[0][0] == (3, "Where you stopped.", "narrator")
+
+
+def test_setup_help_is_only_shown_without_notes(window, worker):
+    window.show()
+    window.set_novel(worker.novel, worker.store)
+    worker.needs_ollama = True
+    window.refresh()
+    assert "Ollama" in window.recap.toPlainText()
+    assert not window.listen_button.isEnabled()
+    fill(worker.store)
+    window.refresh()
+    assert "ollama" not in window.recap.toPlainText().casefold()
+    assert "isn't running" not in window.status.text()     # nothing is left to do
+    worker.novel.current_chapter = "6"
+    window.set_novel(worker.novel, worker.store)
+    worker.needs_ollama = True
+    window.refresh()
+    assert "isn't running" in window.status.text()

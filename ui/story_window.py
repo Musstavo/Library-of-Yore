@@ -2,13 +2,14 @@
 import html
 
 from PyQt6.QtCore import Qt, QUrl, pyqtSignal
+from PyQt6.QtGui import QColor, QTextCursor
 from PyQt6.QtWidgets import (
     QComboBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
-    QProgressBar, QPushButton, QSplitter, QTabWidget, QTextBrowser, QVBoxLayout, QWidget
+    QProgressBar, QPushButton, QSplitter, QTabWidget, QTextBrowser, QTextEdit, QVBoxLayout, QWidget
 )
 
 from ui import theme
-from utils import story
+from utils import listening, story
 
 TRY_CHAPTERS = 10
 LATEST = 10          # chapter summaries shown under "Where you stopped"
@@ -24,9 +25,22 @@ SETUP = """
 """
 
 
+WELCOME = f"""
+<h2>What happened again?</h2>
+<p>This reads the chapters you've already finished and writes down what happened and who did what.
+Nothing from later chapters is used.</p>
+<p>Start with <b>Try {TRY_CHAPTERS} chapters</b> to see how good the notes are. Doing all of them can take hours.
+You can stop at any time, and it goes on from there.</p>
+<p>An AI writes the notes, so there can be mistakes. Click a chapter number to check.</p>
+"""
+
+
 class StoryWindow(QWidget):
 
     chapter_wanted = pyqtSignal(str)
+    tell_wanted = pyqtSignal(list)      # a script like listening.make_script's
+    tell_paused = pyqtSignal(bool)
+    tell_stopped = pyqtSignal()
 
     def __init__(self, worker, parent=None):
         super().__init__(parent, Qt.WindowType.Window)
@@ -37,6 +51,9 @@ class StoryWindow(QWidget):
         self.people = []
         self.shown_name = ""
         self.show_all = False
+        self.pieces = []          # the recap in paragraphs
+        self.telling = False      # True while the recap is read out loud
+        self.spoken = -1
         self.resize(900, 720)
         self.setStyleSheet(theme.dialog_stylesheet())
 
@@ -92,10 +109,25 @@ class StoryWindow(QWidget):
         self.tabs.addTab(self.recap, "Story so far")
         self.tabs.addTab(characters, "Characters")
 
+        self.listen_button = QPushButton("Listen")
+        self.listen_button.setToolTip("Read the story so far out loud, with the narrator's voice")
+        self.listen_button.clicked.connect(self._toggle_listening)
+        self.pause_button = QPushButton("Pause")
+        self.pause_button.setCheckable(True)
+        self.pause_button.toggled.connect(self._set_paused)
+        self.pause_button.hide()
+        self.tell_status = QLabel()
+        self.tell_status.hide()
+        voice = QHBoxLayout()
+        voice.addWidget(self.status, 1)
+        voice.addWidget(self.tell_status)
+        voice.addWidget(self.pause_button)
+        voice.addWidget(self.listen_button)
+
         layout = QVBoxLayout(self)
         layout.addLayout(buttons)
         layout.addWidget(self.bar)
-        layout.addWidget(self.status)
+        layout.addLayout(voice)
         layout.addWidget(self.tabs, 1)
         worker.changed.connect(self.refresh)
         worker.models_found.connect(self._show_models)
@@ -107,6 +139,8 @@ class StoryWindow(QWidget):
         self.chapters = story.chapters_read(novel)
         self.setWindowTitle("Story \u2013 " + novel.title)
         if is_new:
+            if self.telling:
+                self.tell_stopped.emit()
             self.shown_name = ""
             self.search.clear()
             self.details.clear()
@@ -161,7 +195,7 @@ class StoryWindow(QWidget):
         self.model_box.setEnabled(not running)
         self.redo_button.setVisible(not running and bool(self.store.notes))
         self._show_status()
-        _set_page(self.recap, self._recap_page())
+        self._show_recap()
         self._fill_list()
         if self.shown_name:
             self.show_person(self.shown_name, self.show_all)
@@ -185,54 +219,145 @@ class StoryWindow(QWidget):
             if self.worker.is_busy():
                 text += " Notes wait while you're listening."
             text += " Keep the reader open."
+        elif self.worker.needs_ollama and self.store.notes and done < len(self.chapters):
+            text += " Ollama isn't running, so no new notes can be written."
         if self.worker.message:
             text += " " + self.worker.message
         self.status.setText(text)
 
-    def _recap_page(self) -> str:
-        page = ""
-        if self.worker.needs_ollama:
-            page += SETUP.format(model=story.MODELS[0])
+    def _make_recap(self) -> list:
+        """The page in pieces: (HTML, words to read out loud). Each piece is one
+        paragraph, so the one being read can be marked."""
+        pieces = []
         whole = self.store.whole_recap(self.novel.current_chapter)
         if whole:
             until = self.store.whole["until"]
-            page += f"<h2>In short, up to chapter {until}</h2>" + _paragraphs(whole)
+            self._add_heading(pieces, "h2", f"In short, up to chapter {until}")
+            self._add_paragraphs(pieces, whole)
 
-        latest = ""
         shown = self.chapters[-LATEST:]
+        latest = []
         for chapter in shown:
-            latest += self._summary(chapter)
+            self._add_summary(latest, chapter)
         if latest:
-            page += "<h2>Where you stopped</h2>" + latest
+            self._add_heading(pieces, "h2", "Where you stopped")
+            pieces.extend(latest)
 
-        parts = ""
+        parts = []
         rest = list(self.chapters)
         for chapters in story.parts_of(self.chapters):
             rest = rest[len(chapters):]
             recap = self.store.parts.get(story.part_name(chapters))
             if recap:
-                parts += f"<h3>Chapters {chapters[0]} to {chapters[-1]}</h3>" + _paragraphs(recap)
+                self._add_heading(parts, "h3", f"Chapters {chapters[0]} to {chapters[-1]}")
+                self._add_paragraphs(parts, recap)
             else:
                 for chapter in chapters:
-                    parts += self._summary(chapter)
+                    self._add_summary(parts, chapter)
         for chapter in rest:
             if chapter not in shown:
-                parts += self._summary(chapter)
+                self._add_summary(parts, chapter)
         if parts:
-            page += "<h2>From the beginning</h2>" + parts
-        if not page:
-            page = ("<h2>What happened again?</h2><p>This reads the chapters you've already finished and writes "
-                    "down what happened and who did what. Nothing from later chapters is used.</p>"
-                    f"<p>Start with <b>Try {TRY_CHAPTERS} chapters</b> to see how good the notes are. Doing all "
-                    "of them can take hours. You can stop at any time, and it goes on from there.</p>"
-                    "<p>An AI writes the notes, so there can be mistakes. Click a chapter number to check.</p>")
-        return page
+            self._add_heading(pieces, "h2", "From the beginning")
+            pieces.extend(parts)
+        return pieces
 
-    def _summary(self, chapter: str) -> str:
+    def _add_heading(self, pieces: list, tag: str, text: str):
+        pieces.append((tag, html.escape(text), text + "."))
+
+    def _add_paragraphs(self, pieces: list, text: str):
+        for paragraph in text.split("\n"):
+            if paragraph.strip():
+                pieces.append(("p", html.escape(paragraph.strip()), paragraph.strip()))
+
+    def _add_summary(self, pieces: list, chapter: str):
         summary = self.store.notes.get(chapter, {}).get("summary")
-        if not summary:
-            return ""
-        return f"<p>{_link(chapter)} {html.escape(summary)}</p>"
+        if summary:
+            summary = " ".join(summary.split())
+            pieces.append(("p", _link(chapter) + " " + html.escape(summary), f"Chapter {chapter}. {summary}"))
+
+    def _show_recap(self):
+        if self.telling:
+            return   # the page has to stay the same while it's read
+        self.pieces = self._make_recap()
+        page = ""
+        for i in range(len(self.pieces)):
+            tag, text, _ = self.pieces[i]
+            if tag != "p":
+                text += f' &nbsp;<a style="font-size:small; font-weight:normal" href="listen:{i}">Listen</a>'
+            page += f"<{tag}>{text}</{tag}>"
+        if not self.pieces:
+            if self.worker.needs_ollama:
+                page += SETUP.format(model=story.MODELS[0])
+            else:
+                page += WELCOME
+        _set_page(self.recap, page)
+        self.listen_button.setEnabled(bool(self.pieces))
+
+    # Reading the recap out loud. The reader window does it, because it has the voice.
+
+    def _listen(self, first: int = 0):
+        script = []
+        for i in range(len(self.pieces)):
+            words = self.pieces[i][2]
+            if i >= first and listening.spoken_text(html.escape(words)):
+                script.append((i, words, listening.NARRATOR))
+        if script:
+            self.tell_wanted.emit(script)
+
+    def _toggle_listening(self):
+        if self.telling:
+            self.tell_stopped.emit()
+        else:
+            self._listen()
+
+    def set_telling(self, telling: bool):
+        self.telling = telling
+        self.listen_button.setText("Stop" if telling else "Listen")
+        self.pause_button.setVisible(telling)
+        self.pause_button.setChecked(False)
+        self.tell_status.setVisible(telling)
+        self.tell_status.setText("")
+        if not telling:
+            self.spoken = -1
+            self.recap.setExtraSelections([])
+            self.refresh()
+
+    def _set_paused(self, paused: bool):
+        self.pause_button.setText("Resume" if paused else "Pause")
+        self.tell_paused.emit(paused)
+
+    def show_spoken(self, number: int):
+        """Mark what is read. The page follows, unless you have scrolled away."""
+        bar = self.recap.verticalScrollBar()
+        height = self.recap.viewport().height()
+        before = self._place_of(self.spoken)
+        follow = before is None or (before.bottom() > bar.value() and before.top() < bar.value() + height)
+        self.spoken = number
+        place = self._place_of(number)
+        if place is None:
+            return
+        mark = QTextEdit.ExtraSelection()
+        color = QColor(theme.ACCENT)
+        color.setAlpha(45)
+        mark.format.setBackground(color)
+        cursor = QTextCursor(self.recap.document().findBlockByNumber(number))
+        cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
+        mark.cursor = cursor
+        self.recap.setExtraSelections([mark])
+        if follow and (place.top() < bar.value() or place.bottom() > bar.value() + height * 0.8):
+            bar.setValue(int(place.top() - height * 0.2))
+
+    def _place_of(self, number: int):
+        block = self.recap.document().findBlockByNumber(number)
+        if number < 0 or not block.isValid():
+            return None
+        return self.recap.document().documentLayout().blockBoundingRect(block)
+
+    def closeEvent(self, event):
+        if self.telling:
+            self.tell_stopped.emit()
+        super().closeEvent(event)
 
     def _fill_list(self):
         wanted = self.search.text().strip().casefold()
@@ -303,6 +428,8 @@ class StoryWindow(QWidget):
         kind, _, value = url.toString().partition(":")
         if kind == "chapter":
             self.chapter_wanted.emit(value)
+        elif kind == "listen":
+            self._listen(int(value))
         elif kind == "all":
             self.show_person(self.shown_name, True)
         elif kind == "remove":
@@ -334,14 +461,6 @@ class StoryWindow(QWidget):
 
 def _link(chapter: str) -> str:
     return f'<a href="chapter:{chapter}">Ch. {chapter}</a>'
-
-
-def _paragraphs(text: str) -> str:
-    page = ""
-    for paragraph in text.split("\n"):
-        if paragraph.strip():
-            page += "<p>" + html.escape(paragraph.strip()) + "</p>"
-    return page
 
 
 def _passages(mentions: list, names: list) -> str:
