@@ -9,6 +9,7 @@ opened, because loading the browser engine is slow.
 """
 import html
 import json
+import os
 import threading
 import webbrowser
 from pathlib import Path
@@ -21,7 +22,7 @@ from PyQt6.QtWebEngineCore import (
 )
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import (
-    QLabel, QMainWindow, QMenu, QSizePolicy, QStackedWidget, QToolBar, QToolButton, QWidget
+    QApplication, QLabel, QMainWindow, QMenu, QSizePolicy, QStackedWidget, QToolBar, QToolButton, QWidget
 )
 
 from config import APP_DATA_DIR, get_asset_path, load_config, save_config
@@ -54,6 +55,10 @@ THEMES = {
     "Paper": ("#fafaf7", "#2a2a2a", "#7a5200"),
 }
 DEFAULT_THEME = "Night"
+
+# How quickly the page catches up with the wheel: a lower number glides longer
+SCROLLING = {"Quick": 22, "Smooth": 13, "Extra smooth": 8}
+DEFAULT_SCROLLING = "Smooth"
 
 TEXT_PAGE = """<!doctype html>
 <html><head><meta charset="utf-8">
@@ -91,6 +96,22 @@ def download_filters() -> None:
         adblock.download(ADBLOCK_FILE)
     except Exception:
         pass
+
+
+def allow_fast_screens() -> None:
+    """Let the browser engine draw faster than 60 times a second.
+
+    Qt's engine stays at 60 even on a 144 Hz screen, which makes scrolling look
+    rough. This has to run before the first page is created. Nothing changes
+    on 60 Hz screens.
+    """
+    fastest = 0.0
+    for screen in QApplication.screens():
+        fastest = max(fastest, screen.refreshRate())
+    flag = "--disable-frame-rate-limit"
+    flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
+    if fastest > 65 and flag not in flags:
+        os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (flags + " " + flag).strip()
 
 
 class AdInterceptor(QWebEngineUrlRequestInterceptor):
@@ -158,9 +179,13 @@ class ReaderWindow(QMainWindow):
         self.theme_name = cfg.get("reader_theme")
         if self.theme_name not in THEMES:
             self.theme_name = DEFAULT_THEME
+        self.scrolling = cfg.get("reader_scrolling")
+        if self.scrolling not in SCROLLING:
+            self.scrolling = DEFAULT_SCROLLING
 
         self.setWindowIcon(QIcon(get_asset_path("logo.ico")))
         self.resize(1100, 900)
+        allow_fast_screens()
         self._build_browser(bool(cfg.get("reader_block_ads", True)))
         self._build_toolbar(cfg)
         self.setStyleSheet(theme.main_window_stylesheet() + f"""
@@ -261,7 +286,9 @@ class ReaderWindow(QMainWindow):
         self._add_action(bar, "Narrower", lambda: self._change_width(-80), "Narrower text column")
         self._add_action(bar, "Wider", lambda: self._change_width(80), "Wider text column")
         self._add_action(bar, "Reset", self._reset_text, "Back to the normal text size and width")
-        self._add_theme_menu(bar)
+        self._add_menu(bar, "Theme", "Colors of the reader", THEMES, self.theme_name, self._set_theme)
+        self._add_menu(bar, "Scrolling", "How long the page glides", SCROLLING, self.scrolling,
+                       self._set_scrolling)
         bar.addSeparator()
         self.ads_action = self._add_switch(
             bar, "Block ads", self.interceptor.enabled, self._set_block_ads,
@@ -282,22 +309,23 @@ class ReaderWindow(QMainWindow):
             bar, "Set as my progress", self._set_progress, "Save this chapter as where you are")
         self.progress_action.setVisible(False)
 
-    def _add_theme_menu(self, bar):
+    def _add_menu(self, bar, text, tip, names, current, slot):
+        """A toolbar button with a menu where one name is chosen."""
         menu = QMenu(self)
         group = QActionGroup(self)
-        for name in THEMES:
+        for name in names:
             action = QAction(name, self)
             action.setCheckable(True)
-            action.setChecked(name == self.theme_name)
-            action.triggered.connect(lambda checked=False, chosen=name: self._set_theme(chosen))
+            action.setChecked(name == current)
+            action.triggered.connect(lambda checked=False, chosen=name: slot(chosen))
             group.addAction(action)
             menu.addAction(action)
-        self.theme_button = QToolButton()
-        self.theme_button.setText("Theme \u25be")
-        self.theme_button.setToolTip("Colors of the reader")
-        self.theme_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.theme_button.setMenu(menu)
-        bar.addWidget(self.theme_button)
+        button = QToolButton()
+        button.setText(text + " \u25be")
+        button.setToolTip(tip)
+        button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        button.setMenu(menu)
+        bar.addWidget(button)
 
     # Opening pages
 
@@ -430,6 +458,7 @@ class ReaderWindow(QMainWindow):
     def _text_loaded(self, ok):
         if self.closing or not self.page_url:
             return
+        self._apply_scrolling()
         if self.restore_scroll > 0:
             self._run_script(self.text_page, "loyReader.scrollTo(" + json.dumps(self.restore_scroll) + ")")
             self.scroll = self.restore_scroll
@@ -558,6 +587,14 @@ class ReaderWindow(QMainWindow):
         self.theme_name = name
         _save_setting("reader_theme", name)
         self._apply_style()
+
+    def _set_scrolling(self, name: str):
+        self.scrolling = name
+        _save_setting("reader_scrolling", name)
+        self._apply_scrolling()
+
+    def _apply_scrolling(self):
+        self._run_script(self.text_page, f"loyReader.smoothScroll({SCROLLING[self.scrolling]})")
 
     def _open_in_browser(self):
         webbrowser.open(self.page.url().toString())

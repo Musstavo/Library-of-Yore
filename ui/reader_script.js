@@ -128,7 +128,92 @@
         new MutationObserver(hideExtras).observe(document.documentElement, { childList: true });
     }
 
+    // Smooth scrolling: the page follows a target like a weight on a damped
+    // spring, so it starts and stops softly and quick turns of the wheel add up
+    const LINE = 110;
+    const motion = { stiffness: 0, position: 0, target: 0, speed: 0, time: 0, running: false };
+
+    function moveFrame(now) {
+        const box = document.scrollingElement;
+        const seconds = Math.min((now - motion.time) / 1000, 0.05);
+        if (seconds < 0.002) {
+            requestAnimationFrame(moveFrame);
+            return;
+        }
+        // Something else moved the page, such as the scrollbar
+        if (Math.abs(box.scrollTop - motion.position) > 2) {
+            motion.running = false;
+            return;
+        }
+        motion.time = now;
+        const distance = motion.position - motion.target;
+        const change = (motion.speed + motion.stiffness * distance) * seconds;
+        const fade = Math.exp(-motion.stiffness * seconds);
+        motion.position = motion.target + (distance + change) * fade;
+        motion.speed = (motion.speed - motion.stiffness * change) * fade;
+        if (Math.abs(motion.position - motion.target) < 0.4 && Math.abs(motion.speed) < 8) {
+            motion.position = motion.target;
+            motion.running = false;
+        }
+        box.scrollTop = motion.position;
+        if (motion.running) { requestAnimationFrame(moveFrame); }
+    }
+
+    function moveTo(target) {
+        const box = document.scrollingElement;
+        if (!motion.running) {
+            motion.position = box.scrollTop;
+            motion.speed = 0;
+        }
+        motion.target = Math.max(0, Math.min(target, box.scrollHeight - box.clientHeight));
+        if (!motion.running) {
+            motion.running = true;
+            motion.time = performance.now();
+            requestAnimationFrame(moveFrame);
+        }
+    }
+
+    function moveBy(amount) {
+        const from = motion.running ? motion.target : document.scrollingElement.scrollTop;
+        moveTo(from + amount);
+    }
+
+    function onWheel(event) {
+        // Touchpads send many small steps and are smooth already
+        const notches = event.wheelDeltaY / 120;
+        if (event.ctrlKey || event.shiftKey || notches === 0 || !Number.isInteger(notches)) {
+            motion.running = false;
+            return;
+        }
+        event.preventDefault();
+        moveBy(-notches * LINE);
+    }
+
+    function onKey(event) {
+        if (event.ctrlKey || event.altKey || event.metaKey) { return; }
+        const page = document.scrollingElement.clientHeight * 0.88;
+        const steps = { ArrowDown: LINE * 0.7, ArrowUp: -LINE * 0.7, PageDown: page, PageUp: -page,
+            " ": event.shiftKey ? -page : page };
+        if (event.key in steps) {
+            moveBy(steps[event.key]);
+        } else if (event.key === "Home") {
+            moveTo(0);
+        } else if (event.key === "End") {
+            moveTo(document.scrollingElement.scrollHeight);
+        } else {
+            return;
+        }
+        event.preventDefault();
+    }
+
     window.loyReader = {
+        smoothScroll(stiffness) {
+            if (motion.stiffness === 0) {
+                window.addEventListener("wheel", onWheel, { passive: false });
+                window.addEventListener("keydown", onKey);
+            }
+            motion.stiffness = stiffness;
+        },
         // The chapter on this page as clean HTML ("" if there is none)
         read(options) {
             const answer = { url: location.href, title: document.title, heading: "", html: "" };
@@ -156,6 +241,7 @@
         },
         scrollTo(part) {
             const box = document.scrollingElement;
+            motion.running = false;
             if (box) { box.scrollTop = part * (box.scrollHeight - box.clientHeight); }
         },
         // Clicks the site's own next/previous chapter link

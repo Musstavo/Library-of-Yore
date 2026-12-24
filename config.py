@@ -105,6 +105,7 @@ def load_config():
         "reader_font_size": 20,
         "reader_width": 760,
         "reader_theme": "Night",
+        "reader_scrolling": "Smooth",
     }
     if CONFIG_FILE.exists():
         try:
