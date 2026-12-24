@@ -162,6 +162,7 @@ class MainWindow(QMainWindow):
         self.update_worker = None
         self._update_check_manual = False
         self._pending_release = None     # release found while the window was hidden
+        self.reader_window = None        # opened by the first Read
 
         self._check_db_connection()
         self._build_ui()
@@ -567,6 +568,7 @@ class MainWindow(QMainWindow):
             card.delete_requested.connect(self._on_card_delete)
             card.open_url_requested.connect(self._open_url)
             card.chapter_plus.connect(self._on_chapter_plus)
+            card.read_requested.connect(self._open_reader)
             self.novel_cards[novel._id] = card
 
             row = i // cols
@@ -597,6 +599,38 @@ class MainWindow(QMainWindow):
     def _open_url(self, url: str):
         if url:
             webbrowser.open(url)
+
+    def _open_reader(self, novel_id: str):
+        """Open a novel in the built-in reader."""
+        novel = self.repo.get_by_id(novel_id)
+        if not novel or not novel.source_url:
+            return
+        if self.reader_window is None:
+            try:
+                # Imported here: loading the browser engine is slow
+                from ui.reader_window import ReaderWindow
+            except ImportError as e:
+                QMessageBox.information(
+                    self, "Reader Not Installed",
+                    "The built-in reader needs an extra package. Install it with:\n\n"
+                    f"pip install PyQt6-WebEngine\n\nDetails: {e}"
+                )
+                return
+            self.reader_window = ReaderWindow(self.repo)
+            self.reader_window.progress_changed.connect(self._on_reader_progress)
+            self.reader_window.destroyed.connect(self._on_reader_closed)
+        self.reader_window.open_novel(novel)
+        self.reader_window.show()
+        self.reader_window.raise_()
+        self.reader_window.activateWindow()
+
+    def _on_reader_closed(self):
+        self.reader_window = None
+
+    def _on_reader_progress(self, novel_id: str, chapter: str):
+        novel = self._update_card(novel_id)
+        if novel:
+            self.statusbar.showMessage(f"Reading '{novel.title}', chapter {chapter}", 3000)
 
     def _update_card(self, novel_id: str):
         """Re-read one novel and refresh its card in place."""
@@ -1022,6 +1056,9 @@ class MainWindow(QMainWindow):
         if self._shut_down:
             return
         self._shut_down = True
+
+        if self.reader_window is not None:
+            self.reader_window.close()   # saves where you stopped
 
         # Stop listening to the refresh worker before tearing down storage,
         # so a late result can't touch a closed library.

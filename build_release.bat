@@ -81,6 +81,12 @@ python -m PyInstaller ^
     --hidden-import requests ^
     --hidden-import bs4 ^
     --hidden-import dateutil ^
+    --hidden-import adblock ^
+    --hidden-import utils.reading ^
+    --hidden-import utils.adblock ^
+    --hidden-import ui.reader_window ^
+    --hidden-import PyQt6.QtWebEngineCore ^
+    --hidden-import PyQt6.QtWebEngineWidgets ^
     --exclude-module numpy ^
     --exclude-module pandas ^
     --exclude-module matplotlib ^

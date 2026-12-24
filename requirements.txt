@@ -1,4 +1,7 @@
 PyQt6>=6.4.0
+# Built-in reader: the browser engine and its ad blocker
+PyQt6-WebEngine>=6.4.0
+adblock>=0.6.0
 tinydb>=4.8.0
 # pymongo is no longer the primary datastore (see database/legacy_mongo.py) —
 # kept only so upgraders' one-time "import existing MongoDB library" works

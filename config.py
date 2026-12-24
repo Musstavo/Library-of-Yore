@@ -99,6 +99,11 @@ def load_config():
         "run_at_startup": False,
         # Closing the window hides the app in the tray. False makes it quit.
         "close_to_tray": True,
+        # Built-in reader
+        "reader_mode": True,
+        "reader_block_ads": True,
+        "reader_font_size": 20,
+        "reader_width": 760,
     }
     if CONFIG_FILE.exists():
         try:
