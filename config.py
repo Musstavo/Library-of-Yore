@@ -9,6 +9,8 @@ DISPLAY_NAME = "Library of Yore"
 APP_VERSION = "2.4.0"
 
 # Paths
+
+
 def find_data_dir() -> Path:
     """The folder that holds the library, covers, settings and backups.
 
