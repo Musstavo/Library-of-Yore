@@ -46,7 +46,7 @@ Supports **Novelfire**, **NovelPhoenix**, **Wuxiaworld**, **FreeWebNovel**, **Fl
 | **Update Check** | Once a day the app checks GitHub for a newer release and offers to open its download page (**Help -> Check for Updates**; can be turned off) |
 | **Dark Theme** | Antique-gold accent on a charcoal slate palette — easy on the eyes for long reading sessions |
 | **Opens Maximized** | Detects your screen size on launch and opens windowed full-screen, so you're never stuck with a cramped default window |
-| **System Tray** | Closing the window hides the app to the tray — the API server keeps running in the background. **File -> Exit** or the tray's **Quit** fully exits |
+| **System Tray** | Closing the window hides the app to the tray — the API server keeps running in the background. **File -> Exit** or the tray's **Quit** fully exits. Turn off **File -> Keep Running in Tray When Closed** to quit on close instead |
 | **Start with Windows** | Optional, asks permission on first launch. Starts hidden in the tray at login; toggle it any time under **File -> Start with Windows** (no admin rights) |
 | **Browser Extension** | Auto-updates your chapter progress as you read on Novelfire, NovelPhoenix, Wuxiaworld, FreeWebNovel, Flame Comics (novels and manga) and MangaFire, even with the window hidden. **Add to Library** straight from a series or chapter page |
 | **Single-File Portable** | Distributes as one standalone `.exe` — no installation required |

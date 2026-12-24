@@ -167,6 +167,8 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._apply_theme()
         self._setup_tray()
+        # Without a tray the app always quits, so there's nothing to choose
+        self.close_to_tray_action.setVisible(self._tray_available)
         self._refresh_library()
         self._start_site_refresh()   # auto-fetch latest chapters/status on open
         self._site_refresh_timer = QTimer(self)
@@ -272,6 +274,12 @@ class MainWindow(QMainWindow):
         self.startup_action.toggled.connect(self._set_startup_enabled)
         file_menu.addAction(self.startup_action)
         self.startup_action.setVisible(startup.is_supported())
+        self.close_to_tray_action = QAction("Keep Running in Tray When Closed", self)
+        self.close_to_tray_action.setCheckable(True)
+        self.close_to_tray_action.setChecked(bool(load_config().get("close_to_tray", True)))
+        self.close_to_tray_action.setStatusTip("Turn this off to quit the app when you close its window")
+        self.close_to_tray_action.toggled.connect(self._set_close_to_tray)
+        file_menu.addAction(self.close_to_tray_action)
         file_menu.addSeparator()
         exit_action = file_menu.addAction("Exit", self._quit_app)
         exit_action.setShortcut(QKeySequence("Ctrl+Q"))
@@ -1010,7 +1018,7 @@ class MainWindow(QMainWindow):
 
     def _shutdown(self):
         """One cleanup path for every real quit (File -> Exit, tray Quit, or a
-        window close when no tray exists). Safe to call twice."""
+        window close that doesn't hide to the tray). Safe to call twice."""
         if self._shut_down:
             return
         self._shut_down = True
@@ -1072,9 +1080,17 @@ class MainWindow(QMainWindow):
         self._force_quit = True
         self.close()
 
+    def _set_close_to_tray(self, enabled: bool):
+        """File -> Keep Running in Tray When Closed toggled on or off."""
+        cfg = load_config()
+        cfg["close_to_tray"] = bool(enabled)
+        save_config(cfg)
+
     def closeEvent(self, event):
-        if self._force_quit or not self._tray_available:
-            # Real quit: File -> Exit / tray Quit, or no tray to hide into.
+        keep_running = self._tray_available and self.close_to_tray_action.isChecked()
+        if self._force_quit or not keep_running:
+            # Real quit: File -> Exit / tray Quit, no tray to hide into, or
+            # the user turned off running in the tray.
             self._force_quit = True
             self._shutdown()
             event.accept()

@@ -445,7 +445,11 @@ To stop Library of Yore completely:
 - **File -> Exit** (or `Ctrl+Q`), or
 - right-click its icon in the system tray and choose **Quit**.
 
-Either one flushes any pending startup-refresh results, stops the API server, closes the library file, and removes the tray icon. Simply closing the window is not enough — that only hides it to the tray.
+Either one flushes any pending startup-refresh results, stops the API server, closes the library file, and removes the tray icon. Simply closing the window is not enough — that only hides it to the tray, unless you change the setting below.
+
+### Quitting When You Close the Window
+
+Turn off **File -> Keep Running in Tray When Closed** and closing the window quits the app completely. The browser extension can then only update your progress while the window is open or minimized. The option isn't shown if your desktop has no system tray, because closing the window always quits there.
 
 ### Starting with Windows (Optional)
 
@@ -586,6 +590,7 @@ Open this file in any text editor to edit manually.
 | `default_sort` | `last_read` | Reserved for future use, not currently read (the app always starts sorted by Last Read) |
 | `startup_prompt_shown` | `false` | Set to `true` once the first-run "Start with Windows?" question has been answered |
 | `run_at_startup` | `false` | Remembers your answer. The real switch is the per-user Windows `Run` key, which **File -> Start with Windows** edits |
+| `close_to_tray` | `true` | Closing the window hides the app in the system tray. `false` quits instead. **File -> Keep Running in Tray When Closed** switches it |
 | `check_for_updates` | `true` | Check GitHub for a new version once a day. **Help -> Check for Updates Automatically** switches it |
 | `last_update_check` | (empty) | When the last automatic check ran |
 | `skipped_version` | (empty) | A version you chose **Skip This Version** for; it isn't offered again (a manual check still shows it) |
