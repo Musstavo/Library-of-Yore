@@ -95,6 +95,8 @@ def load_config():
         # The answer, mirrored here for reference. The real switch is the
         # per-user Windows Run registry value (see startup.py).
         "run_at_startup": False,
+        # Closing the window hides the app in the tray. False makes it quit.
+        "close_to_tray": True,
     }
     if CONFIG_FILE.exists():
         try:

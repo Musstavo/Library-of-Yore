@@ -6,6 +6,7 @@ All notable changes to Library of Yore.
 
 ### Added
 - **Linux support from source** (#7): the README explains running, building and adding the app to the application menu (`tools/install_linux.sh`). CI now runs the tests and builds the app on Linux too.
+- **File -> Keep Running in Tray When Closed.** On by default, as before. Turn it off and closing the window quits the app.
 
 ### Fixed
 - **Linux: the library is kept in `~/.local/share/LibraryOfYore`** instead of a Windows-style `~/AppData/Local` folder. A library already in the old folder stays in use.
