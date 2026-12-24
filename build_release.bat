@@ -85,6 +85,8 @@ python -m PyInstaller ^
     --hidden-import utils.reading ^
     --hidden-import utils.adblock ^
     --hidden-import ui.reader_window ^
+    --hidden-import PyQt6.QtQml ^
+    --hidden-import PyQt6.QtQuick ^
     --hidden-import PyQt6.QtWebEngineCore ^
     --hidden-import PyQt6.QtWebEngineWidgets ^
     --exclude-module numpy ^

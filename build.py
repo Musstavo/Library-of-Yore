@@ -41,6 +41,8 @@ COMMON_HIDDEN_IMPORTS = [
     "database.legacy_mongo",
     "startup",
     "PyQt6.QtNetwork",
+    "PyQt6.QtQml",
+    "PyQt6.QtQuick",
     "PyQt6.QtWebEngineCore",
     "PyQt6.QtWebEngineWidgets",
     "tinydb",

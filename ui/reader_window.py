@@ -1,28 +1,28 @@
 """Built-in reader: opens a chapter's own page and shows its text.
 
-There are two pages. The site's page is loaded as in any browser. In reader
-mode it stays hidden, and the chapter's text is copied to a second page that
-runs none of the site's scripts, so nothing the site adds can cover the text.
+The site's page is loaded as in any browser. In reader
+mode it stays hidden, and the chapter's text is copied out of it and drawn by Qt
+(reader_text.qml). Nothing the site adds can cover it, and it scrolls smoothly on
+fast screens, where the browser engine stays near 60 frames per second.
 
 Needs the PyQt6-WebEngine package. Import this module only when the reader is
 opened, because loading the browser engine is slow.
 """
-import html
 import json
-import os
 import threading
 import webbrowser
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QAction, QActionGroup, QColor, QIcon, QKeySequence
+from PyQt6.QtCore import Q_ARG, QEvent, QMetaObject, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtGui import QAction, QActionGroup, QColor, QFont, QFontInfo, QIcon, QKeySequence
+from PyQt6.QtQuick import QQuickView
 from PyQt6.QtWebEngineCore import (
-    QWebEnginePage, QWebEngineProfile, QWebEngineScript, QWebEngineSettings,
-    QWebEngineUrlRequestInfo, QWebEngineUrlRequestInterceptor
+    QWebEnginePage, QWebEngineProfile, QWebEngineScript, QWebEngineUrlRequestInfo,
+    QWebEngineUrlRequestInterceptor
 )
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import (
-    QApplication, QLabel, QMainWindow, QMenu, QSizePolicy, QStackedWidget, QToolBar, QToolButton, QWidget
+    QLabel, QMainWindow, QMenu, QSizePolicy, QStackedWidget, QToolBar, QToolButton, QWidget
 )
 
 from config import APP_DATA_DIR, get_asset_path, load_config, save_config
@@ -33,6 +33,7 @@ from utils import chapters as ch
 POSITIONS_FILE = APP_DATA_DIR / "reading_positions.json"
 ADBLOCK_FILE = APP_DATA_DIR / "adblock.dat"
 SCRIPT_FILE = Path(__file__).with_name("reader_script.js")
+TEXT_FILE = Path(__file__).with_name("reader_text.qml")
 
 FONT_SIZES = (14, 36)
 WIDTHS = (480, 1400)
@@ -57,25 +58,8 @@ THEMES = {
 DEFAULT_THEME = "Night"
 
 # How quickly the page catches up with the wheel: a lower number glides longer
-SCROLLING = {"Quick": 22, "Smooth": 13, "Extra smooth": 8}
+SCROLLING = {"Quick": 42, "Smooth": 28, "Extra smooth": 19}
 DEFAULT_SCROLLING = "Smooth"
-
-TEXT_PAGE = """<!doctype html>
-<html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy"
-      content="default-src 'none'; img-src https:; style-src 'unsafe-inline'">
-<style>
-:root {{ {variables} }}
-html {{ background: var(--background); scrollbar-color: var(--scrollbar) var(--background); }}
-body {{ max-width: var(--width); margin: 0 auto; padding: 48px 24px 120px; color: var(--text);
-       font-family: serif; font-size: var(--size); line-height: 1.75; overflow-wrap: break-word; }}
-h1.chapter {{ color: var(--title); font-size: 1.4em; font-weight: 500; line-height: 1.4; margin: 0 0 1.6em; }}
-p {{ margin: 0 0 1.1em; }}
-img {{ max-width: 100%; }}
-td, th {{ border: 1px solid var(--scrollbar); padding: 4px 10px; }}
-table {{ border-collapse: collapse; margin: 0 0 1.1em; }}
-</style></head>
-<body><h1 class="chapter">{heading}</h1>{chapter}</body></html>"""
 
 _KINDS = {
     QWebEngineUrlRequestInfo.ResourceType.ResourceTypeSubFrame: "sub_frame",
@@ -96,22 +80,6 @@ def download_filters() -> None:
         adblock.download(ADBLOCK_FILE)
     except Exception:
         pass
-
-
-def allow_fast_screens() -> None:
-    """Let the browser engine draw faster than 60 times a second.
-
-    Qt's engine stays at 60 even on a 144 Hz screen, which makes scrolling look
-    rough. This has to run before the first page is created. Nothing changes
-    on 60 Hz screens.
-    """
-    fastest = 0.0
-    for screen in QApplication.screens():
-        fastest = max(fastest, screen.refreshRate())
-    flag = "--disable-frame-rate-limit"
-    flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
-    if fastest > 65 and flag not in flags:
-        os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (flags + " " + flag).strip()
 
 
 class AdInterceptor(QWebEngineUrlRequestInterceptor):
@@ -185,7 +153,6 @@ class ReaderWindow(QMainWindow):
 
         self.setWindowIcon(QIcon(get_asset_path("logo.ico")))
         self.resize(1100, 900)
-        allow_fast_screens()
         self._build_browser(bool(cfg.get("reader_block_ads", True)))
         self._build_toolbar(cfg)
         self.setStyleSheet(theme.main_window_stylesheet() + f"""
@@ -230,16 +197,21 @@ class ReaderWindow(QMainWindow):
         self.page.loadFinished.connect(self._page_loaded)
         self.page.left_site.connect(self._show_blocked_link)
 
-        self.text_view = QWebEngineView()
-        self.text_view.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
-        self.text_page = QWebEnginePage(self.profile, self.text_view)
-        self.text_view.setPage(self.text_page)
-        self.text_page.loadFinished.connect(self._text_loaded)
-
-        smooth = QWebEngineSettings.WebAttribute.ScrollAnimatorEnabled
-        self.page.settings().setAttribute(smooth, True)
-        self.text_page.settings().setAttribute(smooth, True)
-        self.text_page.settings().setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, False)
+        self.text_view = QQuickView()
+        self.text_view.setResizeMode(QQuickView.ResizeMode.SizeRootObjectToView)
+        self.text_view.setSource(QUrl.fromLocalFile(str(TEXT_FILE)))
+        self.text_view.installEventFilter(self)
+        self.text = self.text_view.rootObject()
+        if self.text is None:
+            details = ""
+            for error in self.text_view.errors():
+                details += error.toString() + "\n"
+            raise RuntimeError("The reader's text view didn't load:\n" + details)
+        serif = QFont("serif")
+        serif.setStyleHint(QFont.StyleHint.Serif)
+        self.text.setProperty("fontFamily", QFontInfo(serif).family())
+        self.text_box = QWidget.createWindowContainer(self.text_view)
+        self.text_box.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
         # Shown until the text is ready, so ads don't flash up
         self.cover = QLabel("Loading chapter\u2026")
@@ -248,9 +220,10 @@ class ReaderWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.stack.addWidget(self.cover)
         self.stack.addWidget(self.view)
-        self.stack.addWidget(self.text_view)
+        self.stack.addWidget(self.text_box)
         self.setCentralWidget(self.stack)
-        self._color_window()
+        self._apply_style()
+        self._apply_scrolling()
 
     def _add_action(self, bar, text, slot, tip, keys=None):
         action = QAction(text, self)
@@ -258,6 +231,7 @@ class ReaderWindow(QMainWindow):
         action.setToolTip(tip)
         if keys:
             action.setShortcut(QKeySequence(keys))
+            self.shortcut_actions.append(action)
         bar.addAction(action)
         return action
 
@@ -271,6 +245,7 @@ class ReaderWindow(QMainWindow):
         return action
 
     def _build_toolbar(self, cfg: dict):
+        self.shortcut_actions = []
         bar = QToolBar()
         bar.setMovable(False)
         bar.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)
@@ -331,6 +306,7 @@ class ReaderWindow(QMainWindow):
 
     def open_novel(self, novel):
         """Show a novel, continuing where you stopped."""
+        self._read_scroll()
         self._save_position()
         self.novel_id = novel._id
         self.chapter = None
@@ -350,6 +326,7 @@ class ReaderWindow(QMainWindow):
             return
         if _same_page(url.toString(), self.page_url):
             return
+        self._read_scroll()
         self._save_position()
         self.chapter = None
         self.scroll = 0.0
@@ -379,15 +356,18 @@ class ReaderWindow(QMainWindow):
         if not reader_mode:
             wanted = self.view
         elif self.page_url:
-            wanted = self.text_view
+            wanted = self.text_box
         elif self.loading:
             wanted = self.cover
         else:
             wanted = self.view
         if self.stack.currentWidget() is not wanted:
             self.stack.setCurrentWidget(wanted)
-            if wanted is not self.cover:
-                wanted.setFocus()
+            if wanted is self.text_box:
+                self.text_box.setFocus()
+                self.text_view.requestActivate()
+            elif wanted is self.view:
+                self.view.setFocus()
 
     def _check_page(self):
         self.checks += 1
@@ -416,53 +396,40 @@ class ReaderWindow(QMainWindow):
             if self.checks >= NOT_A_CHAPTER_AFTER and self.loading:
                 self._stop_loading()
             return
-        if not result["html"]:
+        if not result["blocks"]:
             return
         self.check_timer.stop()
         self.loading = False
         self.page_url = result["url"]
-        self.text_page.setHtml(self._text_document(result), QUrl(result["url"]))
+        self.scroll = self.restore_scroll
+        self.restore_scroll = 0.0
+        self._call_text("show", json.dumps(
+            {"heading": result["heading"], "blocks": result["blocks"], "part": self.scroll}))
+        if not self.reader_action.isChecked() and self.scroll > 0:
+            self._run_script(self.page, "loyReader.scrollTo(" + json.dumps(self.scroll) + ")")
         self._show_view()
         self._chapter_opened(result["url"], result["title"])
 
-    def _text_document(self, result: dict) -> str:
-        variables = ""
-        for name, value in self._style_values().items():
-            variables += f"{name}: {value}; "
-        return TEXT_PAGE.format(variables=variables, heading=html.escape(result["heading"]),
-                                chapter=result["html"])
-
-    def _style_values(self) -> dict:
-        background, text, title = THEMES[self.theme_name]
-        return {
-            "--background": background,
-            "--text": text,
-            "--title": title,
-            "--scrollbar": _mix(background, text, 0.3),
-            "--size": f"{self.font_size}px",
-            "--width": f"{self.text_width}px",
-        }
+    def _call_text(self, name: str, *values):
+        """Call a function of reader_text.qml."""
+        arguments = []
+        for value in values:
+            arguments.append(Q_ARG("QVariant", value))
+        QMetaObject.invokeMethod(self.text, name, Qt.ConnectionType.DirectConnection, *arguments)
 
     def _apply_style(self):
-        code = ""
-        for name, value in self._style_values().items():
-            code += f"document.documentElement.style.setProperty({json.dumps(name)}, {json.dumps(value)});"
-        self._run_script(self.text_page, code)
-        self._color_window()
-
-    def _color_window(self):
-        background, text, _ = THEMES[self.theme_name]
-        self.text_page.setBackgroundColor(QColor(background))
+        """Use the chosen theme, text size and width, staying at the same place."""
+        background, text, title = THEMES[self.theme_name]
+        part = self.text.property("part")
+        self.text.setProperty("color", QColor(background))
+        self.text.setProperty("textColor", QColor(text))
+        self.text.setProperty("titleColor", QColor(title))
+        self.text.setProperty("barColor", QColor(_mix(background, text, 0.3)))
+        self.text.setProperty("fontSize", self.font_size)
+        self.text.setProperty("columnWidth", self.text_width)
+        self.text_view.setColor(QColor(background))
+        self._call_text("goTo", part)
         self.cover.setStyleSheet(f"background: {background}; color: {text}; font-size: 15px;")
-
-    def _text_loaded(self, ok):
-        if self.closing or not self.page_url:
-            return
-        self._apply_scrolling()
-        if self.restore_scroll > 0:
-            self._run_script(self.text_page, "loyReader.scrollTo(" + json.dumps(self.restore_scroll) + ")")
-            self.scroll = self.restore_scroll
-        self.restore_scroll = 0.0
 
     # Progress
 
@@ -505,12 +472,57 @@ class ReaderWindow(QMainWindow):
         self.progress_changed.emit(self.novel_id, self.chapter)
         self._show_progress()
 
+    # Mouse wheel and keys
+
+    def eventFilter(self, watched, event):
+        """Pass the mouse wheel and scrolling keys to reader_text.qml.
+
+        Touchpads send a phase with their events. Those are smooth already, so
+        the page just follows them."""
+        if watched is self.text_view:
+            if event.type() == QEvent.Type.Wheel:
+                notches = event.angleDelta().y() / 120
+                pixels = event.pixelDelta().y()
+                if event.phase() != Qt.ScrollPhase.NoScrollPhase:
+                    self._call_text("drag", pixels or notches * 110)
+                elif notches and event.modifiers() == Qt.KeyboardModifier.NoModifier:
+                    self._call_text("wheel", notches)
+                return True
+            elif event.type() == QEvent.Type.KeyPress and self._handle_key(event):
+                return True
+        return super().eventFilter(watched, event)
+
+    def keyPressEvent(self, event):
+        if not self._handle_key(event):
+            super().keyPressEvent(event)
+
+    def _handle_key(self, event) -> bool:
+        """Scrolling keys and shortcuts, wherever the keyboard focus is."""
+        modifiers = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+        key = event.key()
+        if modifiers in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.ShiftModifier):
+            scroll_keys = (Qt.Key.Key_Down, Qt.Key.Key_Up, Qt.Key.Key_PageDown, Qt.Key.Key_PageUp,
+                           Qt.Key.Key_Space, Qt.Key.Key_Home, Qt.Key.Key_End)
+            if key not in scroll_keys or self.stack.currentWidget() is not self.text_box:
+                return False
+            self._call_text("key", int(key), modifiers == Qt.KeyboardModifier.ShiftModifier)
+            return True
+        pressed = QKeySequence(event.keyCombination())
+        for action in self.shortcut_actions:
+            if action.shortcut() == pressed:
+                action.trigger()
+                return True
+        return False
+
     # Position in the chapter
 
     def _read_scroll(self):
-        if self.page_url and self.isVisible():
-            page = self.text_page if self.reader_action.isChecked() else self.page
-            self._run_script(page, "window.loyReader ? loyReader.scroll() : null", self._scroll_read)
+        if not self.page_url or not self.isVisible():
+            return
+        if self.reader_action.isChecked():
+            self.scroll = float(self.text.property("part"))
+        else:
+            self._run_script(self.page, "window.loyReader ? loyReader.scroll() : null", self._scroll_read)
 
     def _scroll_read(self, result):
         if result and _same_page(result["url"], self.page_url):
@@ -594,7 +606,7 @@ class ReaderWindow(QMainWindow):
         self._apply_scrolling()
 
     def _apply_scrolling(self):
-        self._run_script(self.text_page, f"loyReader.smoothScroll({SCROLLING[self.scrolling]})")
+        self.text.setProperty("stiffness", float(SCROLLING[self.scrolling]))
 
     def _open_in_browser(self):
         webbrowser.open(self.page.url().toString())
@@ -627,15 +639,15 @@ class ReaderWindow(QMainWindow):
             page.runJavaScript(code, world, callback)
 
     def closeEvent(self, event):
+        if self.reader_action.isChecked():
+            self._read_scroll()
         self.closing = True
         self.check_timer.stop()
         self.scroll_timer.stop()
         self._save_position()
-        # The pages have to go before their profile
+        # The page has to go before its profile
         self.view.setPage(None)
-        self.text_view.setPage(None)
         self.page.deleteLater()
-        self.text_page.deleteLater()
         event.accept()
         self.deleteLater()
 

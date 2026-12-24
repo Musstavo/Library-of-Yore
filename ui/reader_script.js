@@ -1,6 +1,6 @@
-// Runs inside the site's page for the built-in reader (ui/reader_window.py),
-// and in the reader's own page for scrolling. It only copies text that is
-// already on the page, so locked chapters stay locked.
+// Runs inside the site's page for the built-in reader (ui/reader_window.py).
+// It only copies text that is already on the page, so locked chapters stay
+// locked.
 (function () {
     const KEEP = new Set(["P", "BR", "EM", "I", "STRONG", "B", "U", "S", "SUP", "SUB", "HR",
         "H1", "H2", "H3", "H4", "H5", "H6", "BLOCKQUOTE", "PRE", "UL", "OL", "LI",
@@ -97,7 +97,8 @@
                 copyInto(target, node, chapter);
                 continue;
             }
-            const copy = document.createElement(tag);
+            // Qt's styled text knows <i> but not <em>
+            const copy = document.createElement(tag === "EM" ? "I" : tag);
             copyInto(copy, node, chapter);
             const empty = !copy.textContent.trim() && !copy.querySelector("img, hr");
             if (empty && tag !== "BR" && tag !== "HR") { continue; }
@@ -128,95 +129,55 @@
         new MutationObserver(hideExtras).observe(document.documentElement, { childList: true });
     }
 
-    // Smooth scrolling: the page follows a target like a weight on a damped
-    // spring, so it starts and stops softly and quick turns of the wheel add up
-    const LINE = 110;
-    const motion = { stiffness: 0, position: 0, target: 0, speed: 0, time: 0, running: false };
+    // Splits the copied chapter into paragraphs, pictures and lines. Kinds:
+    // "text", "rich" (tables and lists), "image" (text is its link), "rule"
+    function toBlocks(column) {
+        const blocks = [];
+        let loose = "";
 
-    function moveFrame(now) {
-        const box = document.scrollingElement;
-        const seconds = Math.min((now - motion.time) / 1000, 0.05);
-        if (seconds < 0.002) {
-            requestAnimationFrame(moveFrame);
-            return;
+        function add(kind, text) {
+            const clean = kind === "image" ? text : text.replace(/\s+/g, " ").trim();
+            if (clean || kind === "rule") { blocks.push({ kind: kind, text: clean }); }
         }
-        // Something else moved the page, such as the scrollbar
-        if (Math.abs(box.scrollTop - motion.position) > 2) {
-            motion.running = false;
-            return;
+        // Text that isn't inside a paragraph
+        function addLoose() {
+            for (const part of loose.split(/(?:<br>\s*){2,}/)) { add("text", part); }
+            loose = "";
         }
-        motion.time = now;
-        const distance = motion.position - motion.target;
-        const change = (motion.speed + motion.stiffness * distance) * seconds;
-        const fade = Math.exp(-motion.stiffness * seconds);
-        motion.position = motion.target + (distance + change) * fade;
-        motion.speed = (motion.speed - motion.stiffness * change) * fade;
-        if (Math.abs(motion.position - motion.target) < 0.4 && Math.abs(motion.speed) < 8) {
-            motion.position = motion.target;
-            motion.running = false;
-        }
-        box.scrollTop = motion.position;
-        if (motion.running) { requestAnimationFrame(moveFrame); }
-    }
 
-    function moveTo(target) {
-        const box = document.scrollingElement;
-        if (!motion.running) {
-            motion.position = box.scrollTop;
-            motion.speed = 0;
+        for (const node of [...column.childNodes]) {
+            if (node.nodeType === Node.TEXT_NODE) {
+                loose += node.textContent.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+                continue;
+            }
+            const tag = node.tagName;
+            if (["BR", "I", "STRONG", "B", "U", "S", "SUP", "SUB"].includes(tag)) {
+                loose += node.outerHTML;
+                continue;
+            }
+            addLoose();
+            if (tag === "HR") { add("rule", ""); continue; }
+            const pictures = tag === "IMG" ? [node] : [...node.querySelectorAll("img")];
+            for (const picture of pictures) {
+                if (picture !== node) { picture.remove(); }
+            }
+            if (tag === "P") {
+                add(node.querySelector("sup, sub") ? "rich" : "text", node.innerHTML);
+            } else if (/^H[1-6]$/.test(tag)) {
+                add("text", "<b>" + node.innerHTML + "</b>");
+            } else if (tag !== "IMG" && node.textContent.trim()) {
+                add("rich", node.outerHTML);
+            }
+            for (const picture of pictures) { add("image", picture.getAttribute("src")); }
         }
-        motion.target = Math.max(0, Math.min(target, box.scrollHeight - box.clientHeight));
-        if (!motion.running) {
-            motion.running = true;
-            motion.time = performance.now();
-            requestAnimationFrame(moveFrame);
-        }
-    }
-
-    function moveBy(amount) {
-        const from = motion.running ? motion.target : document.scrollingElement.scrollTop;
-        moveTo(from + amount);
-    }
-
-    function onWheel(event) {
-        // Touchpads send many small steps and are smooth already
-        const notches = event.wheelDeltaY / 120;
-        if (event.ctrlKey || event.shiftKey || notches === 0 || !Number.isInteger(notches)) {
-            motion.running = false;
-            return;
-        }
-        event.preventDefault();
-        moveBy(-notches * LINE);
-    }
-
-    function onKey(event) {
-        if (event.ctrlKey || event.altKey || event.metaKey) { return; }
-        const page = document.scrollingElement.clientHeight * 0.88;
-        const steps = { ArrowDown: LINE * 0.7, ArrowUp: -LINE * 0.7, PageDown: page, PageUp: -page,
-            " ": event.shiftKey ? -page : page };
-        if (event.key in steps) {
-            moveBy(steps[event.key]);
-        } else if (event.key === "Home") {
-            moveTo(0);
-        } else if (event.key === "End") {
-            moveTo(document.scrollingElement.scrollHeight);
-        } else {
-            return;
-        }
-        event.preventDefault();
+        addLoose();
+        return blocks;
     }
 
     window.loyReader = {
-        smoothScroll(stiffness) {
-            if (motion.stiffness === 0) {
-                window.addEventListener("wheel", onWheel, { passive: false });
-                window.addEventListener("keydown", onKey);
-            }
-            motion.stiffness = stiffness;
-        },
-        // The chapter on this page as clean HTML ("" if there is none)
+        // The chapter on this page (no blocks if there is none)
         read(options) {
-            const answer = { url: location.href, title: document.title, heading: "", html: "" };
+            const answer = { url: location.href, title: document.title, heading: "", blocks: [] };
             if (options.selectors.length && window.loyAdsHidden !== true) {
                 window.loyAdsHidden = true;
                 hideAds(options.selectors);
@@ -231,7 +192,7 @@
             // Some sites repeat the title as the first line
             const first = column.firstElementChild;
             if (first && first.textContent.trim() === answer.heading) { first.remove(); }
-            answer.html = column.innerHTML;
+            answer.blocks = toBlocks(column);
             return answer;
         },
         scroll() {
@@ -241,7 +202,6 @@
         },
         scrollTo(part) {
             const box = document.scrollingElement;
-            motion.running = false;
             if (box) { box.scrollTop = part * (box.scrollHeight - box.clientHeight); }
         },
         // Clicks the site's own next/previous chapter link
