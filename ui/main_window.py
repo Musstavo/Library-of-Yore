@@ -271,6 +271,7 @@ class MainWindow(QMainWindow):
         self.startup_action.setStatusTip("Launch Library of Yore in the system tray when you sign in to Windows")
         self.startup_action.toggled.connect(self._set_startup_enabled)
         file_menu.addAction(self.startup_action)
+        self.startup_action.setVisible(startup.is_supported())
         file_menu.addSeparator()
         exit_action = file_menu.addAction("Exit", self._quit_app)
         exit_action.setShortcut(QKeySequence("Ctrl+Q"))

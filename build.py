@@ -1,7 +1,7 @@
 """Build script to package Library of Yore with PyInstaller.
 
 Usage:
-    python build.py              # Build single-file .exe
+    python build.py              # Build single-file app (.exe on Windows)
     python build.py --folder     # Build folder (faster startup)
     python build.py --clean      # Clean then build
 
@@ -144,7 +144,10 @@ def build():
     if result.returncode != 0:
         print("PyInstaller failed!")
         sys.exit(1)
-    out_path = os.path.join(DIST_DIR, "LibraryOfYore.exe")
+    file_name = "LibraryOfYore"
+    if sys.platform == "win32":
+        file_name = "LibraryOfYore.exe"
+    out_path = os.path.join(DIST_DIR, file_name)
     print("\nBuild complete! Output: " + out_path)
 
 

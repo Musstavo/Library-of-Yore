@@ -845,7 +845,7 @@ Update to **v1.3.0** — earlier versions had Qt's `autoDefault` button behaviou
 No. Everything is stored locally in a JSON file on your own machine. There are no accounts, no cloud sync, and no telemetry.
 
 **Q: Can I run this on macOS or Linux?**
-The source code is cross-platform Python, so `python main.py` works on any OS after installing dependencies. However, the `.bat` build scripts and installer are Windows-only. Mac/Linux users would build manually with `pyinstaller` directly.
+On Linux, yes: run it from source or build a standalone file, see [Linux](README.md#linux) in the README. macOS isn't tested, but `python main.py` should work after installing the dependencies. The `.bat` build scripts and the installer are Windows-only.
 
 **Q: How many novels can I store?**
 Comfortably into the thousands — a personal reading list is tiny by JSON-file standards. Your practical limit is disk space for cover images.

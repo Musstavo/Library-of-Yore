@@ -2,6 +2,17 @@
 
 All notable changes to Library of Yore.
 
+## [Unreleased]
+
+### Added
+- **Linux support from source** (#7): the README explains running, building and adding the app to the application menu (`tools/install_linux.sh`). CI now runs the tests and builds the app on Linux too.
+
+### Fixed
+- **Linux: the library is kept in `~/.local/share/LibraryOfYore`** instead of a Windows-style `~/AppData/Local` folder. A library already in the old folder stays in use.
+- **Linux: the packaged app no longer passes its own libraries on to the web browser**, which could stop links or the browser fallback from opening.
+- **Linux: "Start with Windows" is hidden**, since it could never be turned on there.
+- `build.py` reports the right file name on Linux.
+
 ## [2.4.0] - 2026-12-21
 
 Import and export, adding novels from the browser extension, a new-version check, and fixes for eleven bugs.

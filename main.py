@@ -11,6 +11,25 @@ else:
 
 os.environ.setdefault("LIBRARYOFYORE_BASE", BASE_DIR)
 
+
+def restore_library_path():
+    """Give programs started by the packaged Linux app their normal libraries.
+
+    PyInstaller points LD_LIBRARY_PATH at the app's own bundled libraries.
+    Every program the app starts inherits that, so the web browser could load
+    the wrong ones and fail to open. The app has already loaded what it needs.
+    """
+    if not getattr(sys, "frozen", False) or not sys.platform.startswith("linux"):
+        return
+    original = os.environ.pop("LD_LIBRARY_PATH_ORIG", None)
+    if original is not None:
+        os.environ["LD_LIBRARY_PATH"] = original
+    else:
+        os.environ.pop("LD_LIBRARY_PATH", None)
+
+
+restore_library_path()
+
 # Crash log path — written next to the exe so it's easy to find
 CRASH_LOG = os.path.join(BASE_DIR, "crash_log.txt")
 
@@ -118,6 +137,8 @@ def main():
     app.setApplicationName("Library of Yore")
     app.setApplicationVersion(APP_VERSION)
     app.setOrganizationName("LibraryOfYore")
+    # Wayland takes the window icon from the .desktop file with this name
+    app.setDesktopFileName("library-of-yore")
     # The app lives in the tray, so closing the last window must not end the
     # process. Quitting is explicit: File -> Exit, the tray's Quit item, or a
     # window close when no tray is available.
