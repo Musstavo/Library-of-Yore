@@ -15,6 +15,12 @@ Rectangle {
     property color barColor: "#3d4350"
     property real stiffness: 28
 
+    // Reading out loud: the block being read (-1: the title, -2: none)
+    property int spokenBlock: -2
+    property bool listening: false
+    property int firstShown: -1
+    signal blockClicked(int number)
+
     // How far down the chapter you are, from 0 to 1
     readonly property real part: range > 0 ? page.contentY / range : 0
     readonly property real range: Math.max(0, page.contentHeight - page.height)
@@ -25,11 +31,50 @@ Rectangle {
         const data = JSON.parse(chapter)
         glide.stop()
         wantedPart = -1
+        spokenBlock = -2
         blocks = []
         page.contentY = 0
         heading = data.heading
         blocks = data.blocks
         goTo(data.part)
+    }
+
+    function itemOf(number) {
+        return number === -1 ? titleText : repeater.itemAt(number)
+    }
+
+    function isShown(item) {
+        const top = column.y + item.y - page.contentY
+        return top + item.height > 0 && top < page.height
+    }
+
+    // Finds the first paragraph that starts on the screen
+    function findFirstShown() {
+        firstShown = -1
+        if (page.contentY < column.y + titleText.height) { return }
+        for (let i = 0; i < repeater.count; i++) {
+            const item = repeater.itemAt(i)
+            if (item && column.y + item.y >= page.contentY) {
+                firstShown = i
+                return
+            }
+        }
+        firstShown = repeater.count - 1
+    }
+
+    // Marks what is being read. The page follows, unless you have scrolled
+    // away from it.
+    function speak(number) {
+        const before = itemOf(spokenBlock)
+        const follow = !before || isShown(before)
+        spokenBlock = number
+        const item = itemOf(number)
+        if (!item || !follow) { return }
+        const top = column.y + item.y
+        const shown = top - page.contentY
+        if (shown < 0 || shown + Math.min(item.height, page.height * 0.5) > page.height * 0.8) {
+            moveTo(top - page.height * 0.2)
+        }
     }
 
     function goTo(newPart) {
@@ -137,7 +182,9 @@ Rectangle {
             spacing: Math.round(root.fontSize * 1.1)
 
             Text {
+                id: titleText
                 width: parent.width
+                opacity: root.spokenBlock >= 0 ? 0.75 : 1
                 bottomPadding: Math.round(root.fontSize * 1.1)
                 text: root.heading
                 textFormat: Text.PlainText
@@ -149,12 +196,40 @@ Rectangle {
             }
 
             Repeater {
+                id: repeater
                 model: root.blocks
                 delegate: Loader {
+                    id: block
                     required property var modelData
+                    required property int index
                     width: column.width
                     sourceComponent: modelData.kind === "image" ? imageBlock
                         : modelData.kind === "rule" ? ruleBlock : textBlock
+
+                    // The paragraph being read
+                    Rectangle {
+                        visible: block.index === root.spokenBlock
+                        z: -1
+                        anchors.fill: parent
+                        anchors.leftMargin: -14
+                        anchors.rightMargin: -14
+                        anchors.topMargin: -7
+                        anchors.bottomMargin: -7
+                        radius: 6
+                        color: Qt.alpha(root.titleColor, 0.13)
+                        Rectangle {
+                            width: 3
+                            height: parent.height
+                            radius: 1
+                            color: root.titleColor
+                        }
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: root.listening
+                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onClicked: root.blockClicked(block.index)
+                    }
                 }
             }
         }

@@ -307,6 +307,19 @@ Click **Read** on a novel's card to open the chapter you're on. The reader loads
 
 On Novelfire, NovelPhoenix and FreeWebNovel the reader can open any chapter directly. On Wuxiaworld and Flame Comics it opens the novel's page the first time: pick your chapter there, and the reader continues from it next time. Manga aren't supported.
 
+### Listening to a Chapter
+
+**Listen** in the reader reads the chapter out loud. The voices come from [Paradox](https://github.com/NurAbir/Paradox), a separate free program that runs on your own computer, so install that first. The app looks for it in `Paradox` in your home, Desktop or Documents folder and asks if it isn't there.
+
+- Reading starts with the first paragraph on the screen. **Click a paragraph** to read from there.
+- The paragraph being read is marked, and the page follows it. Scroll away and it stops following until the marked paragraph is on the screen again.
+- **Pause** (`Ctrl+P`), **Stop**, **Voice** and **Speed** are at the bottom of the window.
+- **Mix** blends a second voice into the first. For example, the voice **Nicole** with some **Heart** in it is still soft, but easier to understand.
+- **Continue to next chapter** goes on by itself when a chapter ends. This updates your progress, so turn it off if you listen to fall asleep.
+- The first start takes a little while because the voice model has to load. The app stops Paradox again when you close the reader, unless you started it yourself.
+
+If it doesn't start, look at `logs/paradox.log` in the app's data folder.
+
 ---
 
 ## 9. Auto-Refresh
@@ -608,6 +621,8 @@ Open this file in any text editor to edit manually.
 | `reader_font_size`, `reader_width` | `20`, `760` | Text size and column width in the reader, in pixels |
 | `reader_theme` | `Night` | The reader's colors: `Night`, `Black`, `Nord`, `Forest`, `Plum`, `Sepia` or `Paper` |
 | `reader_scrolling` | `Smooth` | `Quick`, `Smooth` or `Extra smooth` |
+| `paradox_folder`, `paradox_port` | (empty), `8756` | Where Paradox is, and the port of its server |
+| `listen_voice`, `listen_mix`, `listen_mix_amount`, `listen_speed`, `listen_continue` | `af_heart`, (empty), `Some`, `1.0`, `true` | The choices at the bottom of the reader while listening |
 | `check_for_updates` | `true` | Check GitHub for a new version once a day. **Help -> Check for Updates Automatically** switches it |
 | `last_update_check` | (empty) | When the last automatic check ran |
 | `skipped_version` | (empty) | A version you chose **Skip This Version** for; it isn't offered again (a manual check still shows it) |
