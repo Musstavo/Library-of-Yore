@@ -1,6 +1,8 @@
 """library.json storage: concurrent access, atomic writes, backups."""
 import json
+import os
 import threading
+import time
 
 import pytest
 from tinydb import TinyDB, Query
@@ -71,13 +73,17 @@ def test_atomic_storage_survives_even_without_lock(tmp_path):
                 pass  # Windows-only: file mid-replace; real code holds the lock
             except Exception as e:  # pragma: no cover
                 errors.append(repr(e))
+            if os.name == "nt":
+                time.sleep(0.02)  # an open file can't be replaced, so leave a gap
 
     t = threading.Thread(target=reader)
     t.start()
-    for k in range(200):
-        table.update({"notes": "n" * 2000 if k % 2 else ""}, Query()._id == "a")
-    stop.set()
-    t.join()
+    try:
+        for k in range(200):
+            table.update({"notes": "n" * 2000 if k % 2 else ""}, Query()._id == "a")
+    finally:
+        stop.set()  # or a failed write leaves the thread running forever
+        t.join()
     assert errors == []
     json.loads(path.read_text(encoding="utf-8"))
 
