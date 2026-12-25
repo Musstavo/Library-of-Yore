@@ -134,4 +134,5 @@ def test_missing_browser_engine_is_explained(monkeypatch):
 
 def test_reader_settings_have_defaults():
     cfg = config.load_config()
-    assert cfg["reader_mode"] and cfg["reader_block_ads"]
+    assert cfg["reader_mode"]
+    assert not cfg["reader_block_ads"]     # the sites live off their ads

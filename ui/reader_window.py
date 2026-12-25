@@ -153,7 +153,7 @@ class ReaderWindow(QMainWindow):
 
         self.setWindowIcon(QIcon(get_asset_path("logo.ico")))
         self.resize(1100, 900)
-        self._build_browser(bool(cfg.get("reader_block_ads", True)))
+        self._build_browser(bool(cfg.get("reader_block_ads")))
         self._build_toolbar(cfg)
         self.setStyleSheet(theme.main_window_stylesheet() + f"""
             QToolBar {{ background: {theme.BG_SURFACE}; border: none; padding: 4px; spacing: 4px; }}

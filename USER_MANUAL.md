@@ -301,7 +301,7 @@ Click **Read** on a novel's card to open the chapter you're on. The reader loads
 - **Previous / Next** (`Alt+Left` / `Alt+Right`) change chapter.
 - **A− / A+** (`Ctrl+-` / `Ctrl+=`) and **Narrower / Wider** change the text, and **Reset** goes back to the normal size and width. **Theme** has seven color themes, and **Scrolling** sets how long the page glides. Your choices are remembered.
 - **Reader mode** off shows the site's own page. The reader also does this by itself when it finds no chapter text, for example on the novel's own page, or on a check that asks you to confirm you're human.
-- **Block ads** uses the EasyList filter list, which is downloaded the first time you open the reader and renewed once a week.
+- **Block ads** is off by default, since ads pay for the sites. Turned on, it uses the EasyList filter list, which is downloaded then and renewed once a week.
 - **Progress:** going on to the next chapter updates your progress. Opening any other chapter doesn't, so you can look ahead or back without losing your place. **Set as my progress** saves the chapter that's open.
 - When you come back to a novel, the reader continues where you stopped.
 
@@ -604,7 +604,7 @@ Open this file in any text editor to edit manually.
 | `startup_prompt_shown` | `false` | Set to `true` once the first-run "Start with Windows?" question has been answered |
 | `run_at_startup` | `false` | Remembers your answer. The real switch is the per-user Windows `Run` key, which **File -> Start with Windows** edits |
 | `close_to_tray` | `true` | Closing the window hides the app in the system tray. `false` quits instead. **File -> Keep Running in Tray When Closed** switches it |
-| `reader_mode`, `reader_block_ads` | `true` | The reader's **Reader mode** and **Block ads** buttons |
+| `reader_mode`, `reader_block_ads` | `true`, `false` | The reader's **Reader mode** and **Block ads** buttons |
 | `reader_font_size`, `reader_width` | `20`, `760` | Text size and column width in the reader, in pixels |
 | `reader_theme` | `Night` | The reader's colors: `Night`, `Black`, `Nord`, `Forest`, `Plum`, `Sepia` or `Paper` |
 | `reader_scrolling` | `Smooth` | `Quick`, `Smooth` or `Extra smooth` |
