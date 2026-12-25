@@ -2,6 +2,11 @@
 
 All notable changes to Library of Yore.
 
+## [Unreleased]
+
+### Added
+- **Built-in reader** (#8): **Read** on a novel's card opens the chapter you're on inside the app. It loads the site's own page and shows its text without the rest of the page, with previous/next buttons, text size, column width and seven color themes. Going on to the next chapter updates your progress, and the reader remembers where you stopped. **Block ads** can be turned on for the sites' pages (EasyList filter list) and is off by default. Needs the new `PyQt6-WebEngine` and `adblock` packages.
+
 ## [2.5.0] - 2026-12-24
 
 Linux support, and a choice of what closing the window does. Both were contributed by [@Musstavo](https://github.com/Musstavo). Thank you!

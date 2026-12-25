@@ -133,6 +133,9 @@ def main():
 
     from config import APP_VERSION
 
+    # The reader's browser engine is loaded later and needs this set first
+    QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+
     app = QApplication(sys.argv)
     app.setApplicationName("Library of Yore")
     app.setApplicationVersion(APP_VERSION)

@@ -32,12 +32,19 @@ COMMON_HIDDEN_IMPORTS = [
     "utils.importing",
     "utils.exporting",
     "utils.updates",
+    "utils.reading",
+    "utils.adblock",
+    "ui.reader_window",
     "ui.import_dialog",
     "database.connection",
     "database.models",
     "database.legacy_mongo",
     "startup",
     "PyQt6.QtNetwork",
+    "PyQt6.QtQml",
+    "PyQt6.QtQuick",
+    "PyQt6.QtWebEngineCore",
+    "PyQt6.QtWebEngineWidgets",
     "tinydb",
     "pymongo",
     "gridfs",
@@ -47,6 +54,7 @@ COMMON_HIDDEN_IMPORTS = [
     "requests",
     "bs4",
     "dateutil",
+    "adblock",
 ]
 
 # The subset of COMMON_HIDDEN_IMPORTS that come from pip (as opposed to
@@ -59,6 +67,7 @@ COMMON_HIDDEN_IMPORTS = [
 PIP_HIDDEN_IMPORTS = [
     "tinydb", "pymongo", "gridfs", "openpyxl", "PIL",
     "playwright", "requests", "bs4", "dateutil",
+    "PyQt6.QtWebEngineWidgets", "adblock",
 ]
 
 # openpyxl optionally uses numpy/pandas if present, but this app never needs

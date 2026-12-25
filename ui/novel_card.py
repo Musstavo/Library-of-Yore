@@ -19,6 +19,7 @@ class NovelCard(QFrame):
     delete_requested = pyqtSignal(str)
     open_url_requested = pyqtSignal(str)
     chapter_plus = pyqtSignal(str)
+    read_requested = pyqtSignal(str)
 
     # Card geometry. The height leaves room for a two-line title, the status
     # row, the progress bar and the buttons without Qt squeezing anything
@@ -132,6 +133,12 @@ class NovelCard(QFrame):
         btn_layout = QHBoxLayout()
         btn_layout.setSpacing(6)
 
+        self.read_btn = QPushButton("Read")
+        self.read_btn.setToolTip("Read in the app, from where you stopped")
+        self.read_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.read_btn.clicked.connect(lambda: self.read_requested.emit(self.novel_id))
+        btn_layout.addWidget(self.read_btn, stretch=2)
+
         self.plus_btn = QPushButton("+1 Chapter")
         self.plus_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.plus_btn.clicked.connect(lambda: self.chapter_plus.emit(self.novel_id))
@@ -145,7 +152,24 @@ class NovelCard(QFrame):
         btn_layout.addWidget(self.link_btn, stretch=1)
 
         layout.addLayout(btn_layout)
+        self._render_buttons()
         self._render_progress()
+
+    def _can_read(self) -> bool:
+        """The reader shows text, so it's for novels with a link."""
+        return self.novel.content_type == "novel" and bool(self.novel.source_url)
+
+    def _render_buttons(self):
+        """Read takes the wide spot, and +1 shrinks to make room for it."""
+        can_read = self._can_read()
+        self.read_btn.setVisible(can_read)
+        if can_read:
+            self.plus_btn.setText("+1")
+            self.plus_btn.setFixedWidth(40)
+        else:
+            self.plus_btn.setText("+1 Chapter")
+            self.plus_btn.setMinimumWidth(0)
+            self.plus_btn.setMaximumWidth(16777215)
 
     def _elide_title(self, title: str, fm: QFontMetrics) -> str:
         """Shorten a title so it fits in two word-wrapped lines, ending with
@@ -233,6 +257,7 @@ class NovelCard(QFrame):
         self.status_label.adjustSize()
         self.type_label.setVisible(novel.content_type == "manga")
         self.title_label.setText(self._elide_title(novel.title, QFontMetrics(self.title_label.font())))
+        self._render_buttons()
         self._render_progress()
 
     def _apply_style(self):
@@ -291,6 +316,8 @@ class NovelCard(QFrame):
 
     def _show_context_menu(self, pos):
         menu = QMenu(self)
+        if self._can_read():
+            menu.addAction("Read", lambda: self.read_requested.emit(self.novel_id))
         menu.addAction("Edit", lambda: self.edit_requested.emit(self.novel_id))
         menu.addAction("Open Source URL", lambda: self.open_url_requested.emit(self.novel.source_url))
         menu.addSeparator()
