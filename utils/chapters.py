@@ -11,8 +11,14 @@ based on position in that list (which handles chapter 0, decimals, gaps and
 lists that start part-way) instead of dividing chapter numbers. Novels
 without a list fall back to "simple mode": whole chapters 1..latest.
 
+Some novels start again at chapter 1 in each book. Such a chapter is kept as
+one large number made by book_chapter(), so sorting, ranges and "+1" need no
+special case. People never see that number: text for the user goes through
+display() or named(), which give "Book 3 Ch. 17".
+
 Pure Python, no Qt, so it is shared by the app, the API server and tests.
 """
+import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 from typing import Iterable, List, Optional, Tuple
@@ -20,6 +26,17 @@ from typing import Iterable, List, Optional, Tuple
 # Guards against absurd values from a bad page or a typo.
 MAX_CHAPTER = Decimal(1_000_000)
 MAX_RANGE_SPAN = 200_000
+
+# Chapters numbered per book: kind * 1,000,000,000 + book * 100,000 + chapter.
+# Far above MAX_CHAPTER, so an ordinary chapter 3017 can't be mistaken for one.
+# The browser extension does the same (content.js, popup.js, background.js).
+BOOK_KINDS = ("Book", "Volume")
+_KIND_SIZE = 1_000_000_000
+_BOOK_SIZE = 100_000
+_MAX_BOOK = 9_999
+_SHOWN_BOOK_RE = re.compile(r"^(book|volume) (\d+) ch\. (\d+(?:\.\d+)?)$", re.IGNORECASE)
+_TYPED_BOOK_RE = re.compile(r"^(b|v)(?:ook|ol\.?|olume)?\s*(\d+)[\s,:.\-]*(?:chapter|ch\.?|c)?\s*(?<!\d)(\d+(?:\.\d+)?)$",
+                            re.IGNORECASE)
 
 
 # Single chapter numbers
@@ -36,10 +53,13 @@ def _to_decimal(value) -> Optional[Decimal]:
             text = str(value).strip().replace(",", "")
             if not text:
                 return None
+            shown = _SHOWN_BOOK_RE.match(text)     # from the app's own exports
+            if shown:
+                text = book_chapter(shown.group(1), shown.group(2), shown.group(3)) or ""
             d = Decimal(text)
     except (InvalidOperation, ValueError):
         return None
-    if not d.is_finite() or d < 0 or d > MAX_CHAPTER:
+    if not d.is_finite() or d < 0 or (d > MAX_CHAPTER and not _is_book_number(d)):
         return None
     return d
 
@@ -56,6 +76,43 @@ def parse_chapter(value) -> Optional[str]:
     "621.00" -> "621", 2.5 -> "2.5", "0.01" -> "0.01", 7 -> "7", "" -> None."""
     d = _to_decimal(value)
     return None if d is None else _fmt(d)
+
+
+def _is_book_number(d: Decimal) -> bool:
+    return _KIND_SIZE <= d < _KIND_SIZE * (len(BOOK_KINDS) + 1) and d % _KIND_SIZE >= _BOOK_SIZE
+
+
+def book_chapter(kind: str, book, number) -> Optional[str]:
+    """The chapter string for a chapter numbered per book, such as
+    ("Book", 3, "17"). None if it can't be one."""
+    names = [name.lower() for name in BOOK_KINDS]
+    try:
+        book, number = int(book), Decimal(str(number))
+    except (InvalidOperation, ValueError):
+        return None
+    if kind.lower() not in names or not 1 <= book <= _MAX_BOOK or not 0 <= number < _BOOK_SIZE:
+        return None
+    return _fmt((names.index(kind.lower()) + 1) * _KIND_SIZE + book * _BOOK_SIZE + number)
+
+
+def split_book(chapter: Optional[str]) -> Optional[Tuple[str, int, str]]:
+    """("Book", 3, "17"), or None for an ordinary chapter."""
+    if chapter is None or not _is_book_number(key(chapter)):
+        return None
+    kind, rest = divmod(key(chapter), _KIND_SIZE)
+    book, number = divmod(rest, _BOOK_SIZE)
+    return BOOK_KINDS[int(kind) - 1], int(book), _fmt(number)
+
+
+def parse_typed(text: str) -> Optional[str]:
+    """A chapter as people type it: "12", "Book 3 Ch. 17", "vol 3 ch 17", "b3 17"."""
+    chapter = parse_chapter(text)
+    if chapter is None:
+        match = _TYPED_BOOK_RE.match((text or "").strip())
+        if match:
+            kind = "Book" if match.group(1).lower() == "b" else "Volume"
+            chapter = book_chapter(kind, match.group(2), match.group(3))
+    return chapter
 
 
 def key(chapter: str) -> Decimal:
@@ -78,7 +135,16 @@ def is_newer(new: Optional[str], current: Optional[str]) -> bool:
 
 
 def display(chapter: Optional[str], empty: str = "–") -> str:
-    return chapter if chapter is not None else empty
+    """The chapter for people to read: "12", or "Book 3 Ch. 17"."""
+    if chapter is None:
+        return empty
+    book = split_book(chapter)
+    return f"{book[0]} {book[1]} Ch. {book[2]}" if book else chapter
+
+
+def named(chapter: Optional[str], word: str = "chapter") -> str:
+    """The same inside a sentence: "chapter 12", or "Book 3 Ch. 17"."""
+    return display(chapter) if split_book(chapter) else f"{word} {display(chapter)}"
 
 
 # Chapter lists as compact ranges
@@ -139,6 +205,19 @@ def decode_ranges(text: Optional[str]) -> List[str]:
 
 # Reading progress
 
+def _whole_chapters(first: Decimal, last: Decimal) -> int:
+    """Whole chapters after `first` up to `last`. When they are in different
+    books, only those of the last one's book can be counted."""
+    def place(d):
+        whole = int(d.to_integral_value(rounding=ROUND_FLOOR))
+        return divmod(whole, _BOOK_SIZE) if _is_book_number(d) else (None, whole)
+
+    if last <= first:
+        return 0
+    (first_book, start), (last_book, end) = place(first), place(last)
+    return max(0, end - start) if first_book == last_book else end
+
+
 @dataclass
 class Progress:
     next_chapter: str             # what "+1" moves to
@@ -169,18 +248,16 @@ def compute_progress(current: Optional[str], latest: Optional[str],
         ahead = [c for c, k in zip(chapters, keys) if cur is None or k > cur]
         read = len(chapters) - len(ahead)
         if cur is not None and cur > last:
-            read += int(cur.to_integral_value(rounding=ROUND_FLOOR)) - int(last.to_integral_value(rounding=ROUND_FLOOR))
+            read += _whole_chapters(last, cur)
 
         # The site has published past the end of the stored list (list is
         # stale until the next refresh): count those as whole chapters.
         extra = 0
         if lat > last:
             base = max(last, cur) if cur is not None else last
-            extra = max(0, int(lat.to_integral_value(rounding=ROUND_FLOOR))
-                        - int(base.to_integral_value(rounding=ROUND_FLOOR)))
+            extra = _whole_chapters(base, lat)
         behind = len(ahead) + extra
-        total = len(chapters) + max(0, int(lat.to_integral_value(rounding=ROUND_FLOOR))
-                                    - int(last.to_integral_value(rounding=ROUND_FLOOR)))
+        total = len(chapters) + _whole_chapters(last, lat)
         percent = round(100.0 * min(read, total) / total, 1) if total else 0.0
         if behind == 0 and cur is not None:
             percent = 100.0
@@ -194,6 +271,15 @@ def compute_progress(current: Optional[str], latest: Optional[str],
     next_chapter = after_floor()
     if lat is None:
         return Progress(next_chapter, None, None, 0.0, False, locked_behind, "simple")
+    if _is_book_number(lat) or (cur is not None and _is_book_number(cur)):
+        # Without a list nobody knows how long the books are
+        done = cur is not None and cur >= lat
+        if cur is None:
+            next_chapter = "1"
+        elif cur < lat and key(next_chapter) > lat:
+            next_chapter = _fmt(lat)
+        return Progress(next_chapter, 0 if done else None, None, 100.0 if done else 0.0,
+                        done, locked_behind, "simple")
     lat_floor = int(lat.to_integral_value(rounding=ROUND_FLOOR))
     if cur is None:
         behind = max(lat_floor, 1)

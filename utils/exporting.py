@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import List
 
 from config import APP_VERSION
+from utils import chapters as ch
 
 FORMAT_NAME = "library-of-yore"
 FORMAT_VERSION = 1
@@ -47,8 +48,8 @@ def novel_record(novel) -> dict:
         "source_name": novel.source_name,
         "source_url": novel.source_url,
         "cover_url": novel.cover_url,
-        "current_chapter": novel.current_chapter,
-        "latest_chapter": novel.latest_chapter,
+        "current_chapter": ch.display(novel.current_chapter, empty=None),
+        "latest_chapter": ch.display(novel.latest_chapter, empty=None),
         "chapter_list": novel.chapter_list,
         "locked_list": novel.locked_list,
         "rating": novel.rating,

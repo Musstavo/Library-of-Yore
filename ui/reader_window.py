@@ -5,14 +5,15 @@ mode it stays hidden, and the chapter's text is copied out of it and drawn by Qt
 (reader_text.qml). Nothing the site adds can cover it, and it scrolls smoothly on
 fast screens, where the browser engine stays near 60 frames per second.
 
-There are two such pages. While you read a chapter in one, the next chapter is
-loaded in the other ("early"), and going on swaps them.
+While you read, a second page loads the next chapter (NextChapter). "Next" then
+only swaps the two pages.
 
 Needs the PyQt6-WebEngine package. Import this module only when the reader is
 opened, because loading the browser engine is slow.
 """
 import json
 import threading
+import time
 import webbrowser
 from pathlib import Path
 
@@ -25,7 +26,8 @@ from PyQt6.QtWebEngineCore import (
 )
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import (
-    QFileDialog, QLabel, QMainWindow, QMenu, QMessageBox, QSizePolicy, QStackedWidget, QToolBar, QToolButton, QWidget
+    QFileDialog, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QSizePolicy, QStackedWidget, QToolBar,
+    QToolButton, QWidget
 )
 
 from config import APP_DATA_DIR, get_asset_path, load_config, save_config
@@ -37,8 +39,8 @@ from utils import chapters as ch
 POSITIONS_FILE = APP_DATA_DIR / "reading_positions.json"
 ADBLOCK_FILE = APP_DATA_DIR / "adblock.dat"
 SCRIPT_FILE = Path(__file__).with_name("reader_script.js")
-PARADOX_PAGE = "https://github.com/NurAbir/Paradox"
 TEXT_FILE = Path(__file__).with_name("reader_text.qml")
+PARADOX_PAGE = "https://github.com/NurAbir/Paradox"
 
 FONT_SIZES = (14, 36)
 WIDTHS = (480, 1400)
@@ -48,8 +50,9 @@ CHECK_MS = 300            # how often to look for the chapter text while a page 
 NOT_A_CHAPTER_AFTER = 4   # checks before a page without a chapter number is shown
 SHOW_PAGE_AFTER = 20      # checks without text before the page itself is shown
 STOP_CHECKING_AFTER = 200
+AHEAD_CHECKS = 60         # checks before the next chapter is no longer waited for
 SCROLL_CHECK_MS = 2000
-EARLY_AFTER_MS = 1500     # when to load the next chapter, after this one is shown
+PLACE_MS = 200            # how long a chapter takes to scroll to where you stopped
 
 # name: (background, text, title)
 THEMES = {
@@ -128,10 +131,31 @@ class ReaderPage(QWebEnginePage):
         pass   # the sites' own warnings would fill the terminal
 
 
+class NextChapter:
+    """The next chapter, loaded in a page that isn't shown."""
+
+    def __init__(self, page):
+        self.page = page
+        self.url = ""          # "" while nothing is loaded ahead
+        self.result = None     # what loyReader.read gave, once its text is there
+        self.checks = 0
+
+    def start(self, url: str, home: str):
+        self.url, self.result, self.checks = url, None, 0
+        self.page.home = home
+        self.page.setAudioMuted(True)
+        self.page.setUrl(QUrl(url))
+
+    def forget(self):
+        self.url, self.result = "", None
+
+
 class ReaderWindow(QMainWindow):
     """One window that shows one novel at a time."""
 
     progress_changed = pyqtSignal(str, str)   # novel_id, chapter
+    # Sent by the thread that asks a site for links: which question, links, error
+    links_answered = pyqtSignal(int, object, str)
 
     def __init__(self, repo, parent=None):
         super().__init__(parent)
@@ -139,20 +163,24 @@ class ReaderWindow(QMainWindow):
         self.novel_id = None
         self.chapter = None
         self.scroll = 0.0
+        self.restore_url = ""      # the page restore_scroll belongs to
         self.restore_scroll = 0.0
         self.page_url = ""         # the page whose chapter is open
         self.loading = False
         self.checks = 0
-        self.shown = None          # the open chapter as reader_script.js read it
+        self.page_text = None          # the open chapter as reader_script.js read it
         self.script = []           # and as listening.make_script turns it into speech
-        self.early_url = ""        # the next chapter, once its page is loading
-        self.early_begun = False   # True when its site has answered
-        self.early_result = None   # and once it has been read
-        self.early_checks = 0
         self.listener = None       # made by the first Listen
         self.listening = False
         self.closing = False
         self.filter_thread = None
+        self.links = {}            # novel_id: {chapter: link}, asked from the sites
+        self.question = 0          # the newest one; older answers are ignored
+        self.wanted = None         # (chapter, page to open without it) being asked
+        self.next_link = ""        # the open page's own link to the next chapter
+        self.back_to = None        # (chapter, link, scroll) before a jump
+        self.chapter_box = None    # made with the toolbar, after the first events
+        self.links_answered.connect(self._links_answered)
         self.positions = reading.ReadingPositions(POSITIONS_FILE)
 
         cfg = load_config()
@@ -167,7 +195,7 @@ class ReaderWindow(QMainWindow):
 
         self.setWindowIcon(QIcon(get_asset_path("logo.ico")))
         self.resize(1100, 900)
-        self._build_browser(bool(cfg.get("reader_block_ads", True)))
+        self._build_browser(bool(cfg.get("reader_block_ads")))
         self._build_toolbar(cfg)
         self._build_listen_bar(cfg)
         self.setStyleSheet(theme.main_window_stylesheet() + f"""
@@ -177,23 +205,22 @@ class ReaderWindow(QMainWindow):
             QToolButton:checked {{ color: {theme.ACCENT}; background: {theme.BG_SURFACE_3}; }}
             QToolButton:disabled {{ color: {theme.TEXT_MUTED}; }}
             QToolButton::menu-indicator {{ image: none; }}
+            QLineEdit {{ color: {theme.TEXT_PRIMARY}; background: {theme.BG_SUNKEN};
+                border: 1px solid {theme.BORDER_STRONG}; border-radius: 5px; padding: 4px 6px; }}
+            QLineEdit:focus {{ border-color: {theme.ACCENT}; }}
         """)
 
         self.check_timer = QTimer(self)
         self.check_timer.setInterval(CHECK_MS)
         self.check_timer.timeout.connect(self._check_page)
-        self.early_start = QTimer(self)
-        self.early_start.setSingleShot(True)
-        self.early_start.setInterval(EARLY_AFTER_MS)
-        self.early_start.timeout.connect(self._load_early)
-        self.early_timer = QTimer(self)
-        self.early_timer.setInterval(CHECK_MS)
-        self.early_timer.timeout.connect(self._check_early)
         self.scroll_timer = QTimer(self)
         self.scroll_timer.setInterval(SCROLL_CHECK_MS)
         self.scroll_timer.timeout.connect(self._read_scroll)
         self.scroll_timer.timeout.connect(self._load_new_filters)
         self.scroll_timer.start()
+        self.ahead_timer = QTimer(self)
+        self.ahead_timer.setInterval(CHECK_MS)
+        self.ahead_timer.timeout.connect(self._check_ahead)
 
     def _build_browser(self, block_ads: bool):
         self.blocker = adblock.Blocker()
@@ -212,15 +239,16 @@ class ReaderWindow(QMainWindow):
         script.setWorldId(QWebEngineScript.ScriptWorldId.ApplicationWorld)
         self.profile.scripts().insert(script)
 
-        self.view, self.page = self._make_page()
-        self.early_view, self.early_page = self._make_page()
-        self.early_page.setAudioMuted(True)
+        self.view = QWebEngineView()
+        self.page = self._make_page()
+        self.view.setPage(self.page)
+        self.ahead = NextChapter(self._make_page())
 
         self.text_view = QQuickView()
         self.text_view.setResizeMode(QQuickView.ResizeMode.SizeRootObjectToView)
         self.text_view.setSource(QUrl.fromLocalFile(str(TEXT_FILE)))
         self.text_view.installEventFilter(self)
-        self.text = self.text_view.rootObject()   # its functions are in reader_text.qml
+        self.text = self.text_view.rootObject()
         if self.text is None:
             details = ""
             for error in self.text_view.errors():
@@ -241,19 +269,28 @@ class ReaderWindow(QMainWindow):
         self.stack.addWidget(self.cover)
         self.stack.addWidget(self.view)
         self.stack.addWidget(self.text_box)
-        self.stack.addWidget(self.early_view)
         self.setCentralWidget(self.stack)
         self._apply_style()
         self._apply_scrolling()
 
     def _make_page(self):
-        view = QWebEngineView()
-        page = ReaderPage(self.profile, view)
-        view.setPage(page)
-        page.urlChanged.connect(lambda url: self._page_changed(page, url))
-        page.loadFinished.connect(lambda ok: self._page_loaded(page, ok))
-        page.left_site.connect(lambda host: self._show_blocked_link(page, host))
-        return view, page
+        """A page that reports to this window while it is the open one."""
+        # Not a child of the view: that would delete it when the pages are swapped
+        page = ReaderPage(self.profile, self)
+
+        def when_open(slot):
+            def call(*values):
+                if page is self.page:
+                    slot(*values)
+            return call
+
+        page.urlChanged.connect(when_open(self._page_changed))
+        page.loadFinished.connect(when_open(self._page_loaded))
+        page.renderProcessTerminated.connect(when_open(self._page_crashed))
+        page.left_site.connect(when_open(self._show_blocked_link))
+        page.loadFinished.connect(lambda ok: self._ahead_loaded(page, ok))
+        page.renderProcessTerminated.connect(lambda *details: self._ahead_loaded(page, False))
+        return page
 
     def _add_action(self, bar, text, slot, tip, keys=None):
         action = QAction(text, self)
@@ -281,6 +318,7 @@ class ReaderWindow(QMainWindow):
         bar.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)
         self.addToolBar(bar)
         self._add_action(bar, "\u2039 Previous", self.go_previous, "Previous chapter (Alt+Left)", "Alt+Left")
+        self._add_chapter_box(bar)
         self._add_action(bar, "Next \u203a", self.go_next, "Next chapter (Alt+Right)", "Alt+Right")
         bar.addSeparator()
         self.reader_action = self._add_switch(
@@ -306,15 +344,35 @@ class ReaderWindow(QMainWindow):
             self.ads_action.setToolTip("Needs the adblock package: pip install adblock")
         self._add_action(bar, "Open in browser", self._open_in_browser, "Open this page in your web browser")
 
-        space = QWidget()
-        space.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        bar.addWidget(space)
+        # In the status bar, because a toolbar hides what doesn't fit
         self.chapter_label = QLabel()
         self.chapter_label.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; padding: 0 8px;")
-        bar.addWidget(self.chapter_label)
-        self.progress_action = self._add_action(
-            bar, "Set as my progress", self._set_progress, "Save this chapter as where you are")
-        self.progress_action.setVisible(False)
+        self.progress_button = QToolButton()
+        self.progress_button.setText("Set as my progress")
+        self.progress_button.setToolTip("Save this chapter as where you are")
+        self.progress_button.clicked.connect(self._set_progress)
+        self.progress_button.hide()
+        self.back_button = QToolButton()
+        self.back_button.setToolTip("Return to where you were before you typed a chapter number")
+        self.back_button.clicked.connect(self._go_back)
+        self.back_button.hide()
+        self.statusBar().addPermanentWidget(self.back_button)
+        self.statusBar().addPermanentWidget(self.chapter_label)
+        self.statusBar().addPermanentWidget(self.progress_button)
+        self.screen_button = QToolButton()
+        self.screen_button.setToolTip("Full screen on or off (F11). Esc leaves it too")
+        self.screen_button.clicked.connect(self._switch_full_screen)
+        self.close_button = QToolButton()
+        self.close_button.setText("Close")
+        self.close_button.setToolTip("Close the reader. Your place is saved")
+        self.close_button.clicked.connect(self.close)
+        self.statusBar().addPermanentWidget(self.screen_button)
+        self.statusBar().addPermanentWidget(self.close_button)
+        self._show_screen_button()
+        action = QAction("Full screen", self)
+        action.setShortcut(QKeySequence("F11"))
+        action.triggered.connect(lambda checked=False: self._switch_full_screen())
+        self.addAction(action)
 
     def _build_listen_bar(self, cfg: dict):
         """The controls at the bottom, shown while listening."""
@@ -354,6 +412,40 @@ class ReaderWindow(QMainWindow):
         bar.hide()
         self.listen_bar = bar
 
+    def _add_chapter_box(self, bar):
+        """The box with the open chapter's number, where another can be typed."""
+        self.chapter_box = QLineEdit()
+        self.chapter_box.setFixedWidth(72)
+        self.chapter_box.setMaxLength(30)
+        self.chapter_box.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.chapter_box.setToolTip("Type a chapter number and press Enter (Ctrl+G)")
+        self.chapter_box.setAccessibleName("Chapter number")
+        self.chapter_box.returnPressed.connect(self._go_to_typed)
+        self.chapter_box.installEventFilter(self)
+        self.chapter_total = QLabel()
+        self.chapter_total.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; padding: 0 6px 0 2px;")
+        bar.addWidget(self.chapter_box)
+        bar.addWidget(self.chapter_total)
+        action = QAction("Go to chapter", self)
+        action.setShortcut(QKeySequence("Ctrl+G"))
+        action.triggered.connect(lambda checked=False: self._focus_box())
+        self.addAction(action)
+        self.shortcut_actions.append(action)
+
+    def _switch_full_screen(self):
+        # Keeps "maximized" for when full screen is left
+        self.setWindowState(self.windowState() ^ Qt.WindowState.WindowFullScreen)
+
+    def _show_screen_button(self):
+        full = self.isFullScreen()
+        self.screen_button.setText("Exit full screen" if full else "Full screen")
+        self.close_button.setVisible(full)     # a normal window has its own
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.Type.WindowStateChange and self.chapter_box is not None:
+            self._show_screen_button()
+        super().changeEvent(event)
+
     def _add_menu(self, bar, text, tip, names, current, slot):
         """A toolbar button with a menu where one name is chosen."""
         menu = QMenu(self)
@@ -378,62 +470,251 @@ class ReaderWindow(QMainWindow):
         """Show a novel, continuing where you stopped."""
         self._read_scroll()
         self._save_position()
+        position = self.positions.get(novel._id)
+        url, scroll = reading.start_link(novel, position)
+        chapter = novel.current_chapter or novel.next_chapter
+        must_ask = reading.needs_lookup(novel.source_url) and not reading.is_chapter_link(url, chapter, position)
+        if must_ask:
+            known = reading.find_link(novel.source_url, chapter, self.links.get(novel._id, {}))
+            if known:
+                url, scroll, must_ask = known, 0.0, False
+        if novel._id == self.novel_id and self.page_url and _same_page(url, self.page_url):
+            self._show_progress()
+            return   # this chapter is open already
         self.listen_action.setChecked(False)
+        self._forget_question()
+        if novel._id != self.novel_id:
+            self._stop_ahead()
         self.novel_id = novel._id
         self.chapter = None
         self.page_url = ""
-        self._forget_early()
+        self._set_back(None)
         self.setWindowTitle(novel.title)
         self.chapter_label.setText("")
-        self.progress_action.setVisible(False)
+        self.progress_button.hide()
+        self._show_box()
         self._update_filters()
 
-        url, scroll = reading.start_link(novel, self.positions.get(novel._id))
         self.page.home = novel.source_url
-        self.early_page.home = novel.source_url
-        self.restore_scroll = scroll
-        self.view.setUrl(QUrl(url))
-
-    def _page_changed(self, page, url):
-        if self.closing or url.scheme() not in ("http", "https"):
+        if must_ask:
+            # If the site doesn't answer, this opens where you stopped last,
+            # or the novel's page, where you can pick the chapter
+            self.check_timer.stop()
+            self.loading = True
+            self.cover.setText(f"Finding {ch.named(chapter)}\u2026")
+            self._ask_link(novel, chapter, otherwise=(url, scroll))
+            self._show_view()
             return
-        if page is not self.page:
-            if self.early_url:
-                self.early_begun = True
-                self.early_timer.start()
+        self._open_page(url, scroll)
+
+    def _open_page(self, url: str, scroll: float = 0.0):
+        self.cover.setText("Loading chapter\u2026")
+        if scroll == 0 and _same_page(url, self.ahead.url):
+            self._open_ahead()
+            return
+        self.restore_url = url
+        self.restore_scroll = scroll
+        # Loading the same link again doesn't count as a change of page
+        is_reload = _same_page(url, self.page.url().toString())
+        self.view.setUrl(QUrl(url))
+        if is_reload:
+            self._start_loading()
+
+    # Going to a chapter by its number
+
+    def _focus_box(self):
+        self.activateWindow()
+        self.chapter_box.setFocus()
+        self.chapter_box.selectAll()
+
+    def _focus_page(self):
+        """Give the keyboard back to the chapter, for scrolling."""
+        widget = self.stack.currentWidget()
+        widget.setFocus()
+        if widget is self.text_box:
+            self.text_view.requestActivate()
+
+    def _is_typing(self) -> bool:
+        """True while a number is being typed and Enter isn't pressed yet."""
+        return (self.chapter_box is not None and self.chapter_box.hasFocus()
+                and self.chapter_box.isModified())
+
+    def _show_box(self):
+        """The open chapter in the box, and the latest one next to it."""
+        novel = self.repo.get_by_id(self.novel_id)
+        latest = novel.latest_chapter if novel is not None else None
+        # "Volume 12 Ch. 345" needs more room than a number
+        self.chapter_box.setFixedWidth(136 if ch.split_book(latest) or ch.split_book(self.chapter) else 72)
+        self.chapter_box.setText(ch.display(self.chapter, empty=""))
+        self.chapter_total.setText("/ " + ch.display(latest) if latest else "")
+
+    def _go_to_typed(self):
+        novel = self.repo.get_by_id(self.novel_id)
+        if novel is None:
+            return
+        chapter, problem = reading.check_chapter(
+            self.chapter_box.text(), novel.chapter_list, novel.latest_chapter, self.chapter)
+        self.chapter_box.setModified(False)   # it may show the open chapter again
+        if chapter is None:
+            self.statusBar().showMessage(problem, 6000)
+            self.chapter_box.selectAll()
+        elif chapter == self.chapter and self.page_url:
+            self._forget_question()
+            self.statusBar().clearMessage()
+            self._show_box()
+            self._focus_page()
+        elif self.back_to is not None and chapter == self.back_to[0]:
+            self._go_back()
+            self._focus_page()
+        else:
+            self._go_to_chapter(novel, chapter)
+
+    def _go_to_chapter(self, novel, chapter: str):
+        url = reading.find_link(novel.source_url, chapter, self.links.get(novel._id, {}), self.page_url)
+        if url:
+            self._jump(url)
+        elif reading.needs_lookup(novel.source_url):
+            self.statusBar().showMessage(f"Finding {ch.named(chapter)}\u2026")
+            otherwise = None
+            if self._is_finding_start():   # nothing is open yet
+                otherwise = self.wanted[1]
+                self.cover.setText(f"Finding {ch.named(chapter)}\u2026")
+            self._ask_link(novel, chapter, otherwise)
+        else:
+            self.statusBar().showMessage(f"The link of {ch.named(chapter)} isn't known.", 6000)
+            self._show_box()
+
+    def _jump(self, url: str):
+        """Open a chapter that was asked for by number, with a way back."""
+        self._forget_question()
+        if self.back_to is None and self.chapter and self.page_url:
+            self._read_scroll()
+            self._save_position()
+            self._set_back((self.chapter, self.page_url, self.scroll))
+        self.statusBar().clearMessage()
+        self._open_page(url)
+        self._focus_page()
+
+    def _go_back(self):
+        if self.back_to is None:
+            return
+        self._forget_question()
+        _, url, scroll = self.back_to
+        self._set_back(None)
+        # Not the position of the chapter being left
+        self.chapter = None
+        self._open_page(url, scroll)
+
+    def _set_back(self, place):
+        self.back_to = place
+        if place is not None:
+            self.back_button.setText("\u2039 Back to " + ch.named(place[0]))
+        self.back_button.setVisible(place is not None)
+
+    def _ask_link(self, novel, chapter: str, otherwise=None):
+        """Ask the novel's site for a link, without blocking the window.
+        otherwise: (link, scroll) to open if there is no answer."""
+        self.question += 1
+        self.wanted = (chapter, otherwise)
+        question, source_url = self.question, novel.source_url
+
+        def ask():
+            links, error = {}, ""
+            try:
+                links = reading.look_up_links(source_url, chapter)
+            except Exception as e:
+                error = str(e) or type(e).__name__
+            try:
+                self.links_answered.emit(question, links, error)
+            except RuntimeError:
+                pass   # the window was closed meanwhile
+
+        threading.Thread(target=ask, daemon=True).start()
+
+    def _forget_question(self):
+        self.question += 1
+        self.wanted = None
+
+    def _is_finding_start(self) -> bool:
+        """True while a novel's first page isn't known yet. The browser still
+        has the previous novel's page then."""
+        return self.wanted is not None and self.wanted[1] is not None
+
+    def _links_answered(self, question: int, links: dict, error: str):
+        if self.closing or question != self.question or self.wanted is None:
+            return
+        chapter, otherwise = self.wanted
+        self._forget_question()
+        novel = self.repo.get_by_id(self.novel_id)
+        if novel is None:
+            return
+        known = self.links.setdefault(novel._id, {})
+        known.update(links)
+        url = reading.find_link(novel.source_url, chapter, known)
+        if otherwise is not None:
+            if url:
+                otherwise = (url, 0.0)
+            self._open_page(*otherwise)
+        elif url:
+            self._jump(url)
+        else:
+            problem = f"The site has no link for {ch.named(chapter)}."
+            if error:
+                problem = f"Couldn't ask the site for {ch.named(chapter)}. Check your connection."
+            self.statusBar().showMessage(problem, 8000)
+            self._show_box()
+
+    def _page_changed(self, url):
+        if self.closing or url.scheme() not in ("http", "https") or self._is_finding_start():
             return
         if _same_page(url.toString(), self.page_url):
             return
         self._leave_chapter()
-        self._forget_early()
-        self._wait_for_chapter()
+        self._start_loading()
 
     def _leave_chapter(self):
+        self._forget_question()   # you went on to another page meanwhile
         self._read_scroll()
         self._save_position()
         self.chapter = None
         self.scroll = 0.0
+
+    def _start_loading(self):
+        """Look for the chapter text until it's there."""
+        self.statusBar().clearMessage()
         self.page_url = ""
         if self.listening:
             self.listener.clear()
             self.listen_label.setText("Loading\u2026")
-        self.progress_action.setVisible(False)
-
-    def _wait_for_chapter(self):
+        self.progress_button.hide()
         self.checks = 0
         self.loading = True
         self.chapter_label.setText("Loading\u2026")
         self._show_view()
         self.check_timer.start()
 
-    def _page_loaded(self, page, ok):
-        if page is not self.page:
-            if not ok and not self.closing and self.early_result is None:
-                self._forget_early()
+    def _page_loaded(self, ok):
+        if self.closing or self.page_url or self._is_finding_start():
             return
-        if not ok and not self.closing and not self.page_url:
+        if not ok:
             self._stop_loading()
             self.statusBar().showMessage("The page didn't finish loading. Check your connection.", 8000)
+        elif not self.check_timer.isActive():
+            # Reloaded by the site or by you, for example after a check that
+            # you're human. The page stays in view until its text is found.
+            self.checks = SHOW_PAGE_AFTER
+            self.check_timer.start()
+
+    def _page_crashed(self, *details):
+        if self.closing:
+            return
+        self._save_position()
+        self.check_timer.stop()
+        self.page_url = ""
+        self.chapter = None
+        self.progress_button.hide()
+        self._stop_loading()
+        self.statusBar().showMessage("The page stopped working. Click Read on the novel to open it again.")
 
     def _stop_loading(self):
         self.loading = False
@@ -447,7 +728,9 @@ class ReaderWindow(QMainWindow):
         """The text in reader mode, a cover while it loads, else the site."""
         reader_mode = self.reader_action.isChecked()
         self.page.setAudioMuted(reader_mode)
-        if not reader_mode:
+        if self._is_finding_start():
+            wanted = self.cover   # the browser still has the previous novel
+        elif not reader_mode:
             wanted = self.view
         elif self.page_url:
             wanted = self.text_box
@@ -457,7 +740,9 @@ class ReaderWindow(QMainWindow):
             wanted = self.view
         if self.stack.currentWidget() is not wanted:
             self.stack.setCurrentWidget(wanted)
-            if wanted is self.text_box:
+            if self._is_typing():
+                pass   # the number box keeps the keyboard
+            elif wanted is self.text_box:
                 self.text_box.setFocus()
                 self.text_view.requestActivate()
             elif wanted is self.view:
@@ -472,7 +757,7 @@ class ReaderWindow(QMainWindow):
             self.check_timer.stop()
             return
         page = self.page
-        self._read_page(page, lambda result: self._page_checked(page, result))
+        self._read_page(page, lambda result: self._page_checked(result) if page is self.page else None)
 
     def _read_page(self, page, callback):
         selectors = []
@@ -481,8 +766,8 @@ class ReaderWindow(QMainWindow):
         self._run_script(page, "window.loyReader ? loyReader.read("
                          + json.dumps({"selectors": selectors}) + ") : null", callback)
 
-    def _page_checked(self, page, result):
-        if self.closing or not result or self.page_url or page is not self.page:
+    def _page_checked(self, result):
+        if self.closing or not result or self.page_url or self._is_finding_start():
             return
         # An answer from the page being left must not count for the new one
         if not _same_page(result["url"], self.page.url().toString()):
@@ -493,95 +778,103 @@ class ReaderWindow(QMainWindow):
             if self.checks >= NOT_A_CHAPTER_AFTER and self.loading:
                 self._stop_loading()
             return
-        if result["blocks"]:
-            self._show_chapter(result)
+        if not result["blocks"]:
+            return
+        self._show_chapter(result)
 
-    def _show_chapter(self, result: dict):
+    def _show_chapter(self, result):
         self.check_timer.stop()
         self.loading = False
-        self.shown = result
+        self.page_text = result
+        self.script = self._make_script(result)
         self.page_url = result["url"]
-        self.scroll = self.restore_scroll
+        # Only the page it was saved for, not whichever opens next
+        self.scroll = self.restore_scroll if _same_page(self.page_url, self.restore_url) else 0.0
+        self.restore_url = ""
         self.restore_scroll = 0.0
         self._call_text("show", json.dumps(
             {"heading": result["heading"], "blocks": result["blocks"], "part": self.scroll}))
         if not self.reader_action.isChecked() and self.scroll > 0:
             self._run_script(self.page, "loyReader.scrollTo(" + json.dumps(self.scroll) + ")")
         self._show_view()
-        self._chapter_opened(result["url"], result["title"])
-        self.script = self._make_script(result)
-        if self.listening:
+        self._chapter_opened(result["url"], result["title"], result.get("novel") or "")
+        self.next_link = result.get("next") or ""
+        if self.listening and self.scroll > 0:
+            QTimer.singleShot(PLACE_MS, self._read_from_here)   # once the text is at your place
+        elif self.listening:
             self._read_chapter(None)
-        self.early_start.start()
+        self._load_ahead()
 
-    # The next chapter, loaded early
+    # Loading the next chapter ahead
 
-    def _load_early(self):
-        def answered(url):
-            if self.closing or self.page_url != here or self.early_url:
+    def _load_ahead(self):
+        """Load the chapter after the open one. It counts as read only once
+        you go there. Not on the site's own pages: those would load their ads
+        and videos twice."""
+        if not self.reader_action.isChecked():
+            self._stop_ahead()
+            return
+        url = self.next_link or self._neighbour_link("next")
+        novel = self.repo.get_by_id(self.novel_id)
+        if not url or novel is None or _same_page(url, self.page_url):
+            self._stop_ahead()
+        elif not _same_page(url, self.ahead.url):
+            self.ahead.start(url, novel.source_url)
+            self.ahead_timer.start()
+
+    def _stop_ahead(self):
+        self.ahead_timer.stop()
+        if self.ahead.url:
+            self.ahead.forget()
+            self.ahead.page.setUrl(QUrl("about:blank"))
+
+    def _ahead_loaded(self, page, ok):
+        """The page in the background finished. If it failed, Next loads the
+        chapter the ordinary way."""
+        if ok or self.closing or page is not self.ahead.page or not self.ahead.url:
+            return
+        # Leaving a page before it had finished counts as a failure of that one
+        if _same_page(page.url().toString(), self.ahead.url):
+            self.ahead_timer.stop()
+            self.ahead.forget()
+
+    def _check_ahead(self):
+        self.ahead.checks += 1
+        if self.ahead.checks > AHEAD_CHECKS:
+            # Perhaps a locked chapter or a question from the site: Next shows it
+            self.ahead_timer.stop()
+            self.ahead.forget()
+            return
+        page, wanted = self.ahead.page, self.ahead.url
+
+        def answered(result):
+            if self.closing or not result or page is not self.ahead.page or wanted != self.ahead.url:
                 return
-            url = url or self._neighbour_url("next")
-            if not url or _same_page(url, self.page_url):
+            if not result["blocks"] or not _same_page(result["url"], page.url().toString()):
                 return
-            self.early_url = url
-            if _same_page(url, self.early_page.url().toString()):
-                self.early_begun = True
-                self.early_timer.start()
-            else:
-                self.early_page.setUrl(QUrl(url))
-        here = self.page_url
-        if here:
-            self._run_script(self.page, "window.loyReader ? loyReader.address(\"next\") : \"\"", answered)
+            if reading.chapter_from_page(result["url"], result["title"])[0] is not None:
+                self.ahead_timer.stop()
+                self.ahead.result = result
+                self._prepare_next()
 
-    def _check_early(self):
-        self.early_checks += 1
-        if self.early_checks > STOP_CHECKING_AFTER:
-            self.early_timer.stop()
-            return
-        page = self.early_page
-        self._read_page(page, lambda result: self._early_checked(page, result))
+        self._read_page(page, answered)
 
-    def _early_checked(self, page, result):
-        if self.closing or not result or page is not self.early_page:
-            return
-        if not self.early_begun or self.early_result is not None:
-            return
-        if not _same_page(result["url"], page.url().toString()):
-            return
-        chapter, _ = reading.chapter_from_page(result["url"], result["title"])
-        if chapter is None:
-            if self.early_checks >= NOT_A_CHAPTER_AFTER:
-                self._forget_early()   # after the last chapter, for example
-            return
-        if result["blocks"]:
-            self.early_timer.stop()
-            self.early_result = result
-            self._prepare_next()
-
-    def _forget_early(self):
-        self.early_start.stop()
-        self.early_timer.stop()
-        self.early_url = ""
-        self.early_begun = False
-        self.early_result = None
-        self.early_checks = 0
-
-    def _use_early(self) -> bool:
-        """Go on to the page with the next chapter. False if there is none yet."""
-        if not self.early_begun:
-            self._forget_early()
-            return False
-        result = self.early_result
+    def _open_ahead(self):
+        """Go to the chapter that was loaded ahead, or is still loading."""
         self._leave_chapter()
-        self._forget_early()
-        self.view, self.early_view = self.early_view, self.view
-        self.page, self.early_page = self.early_page, self.page
-        self.early_page.setAudioMuted(True)
-        if result is None:
-            self._wait_for_chapter()
-        else:
+        self.statusBar().clearMessage()
+        self.ahead_timer.stop()
+        result = self.ahead.result
+        self.page, self.ahead.page = self.ahead.page, self.page
+        self.ahead.forget()
+        self.restore_url = ""
+        self.restore_scroll = 0.0
+        self.ahead.page.setAudioMuted(True)
+        self.view.setPage(self.page)
+        if result is not None:
             self._show_chapter(result)
-        return True
+        else:
+            self._start_loading()
 
     def _call_text(self, name: str, *values):
         """Call a function of reader_text.qml."""
@@ -606,13 +899,16 @@ class ReaderWindow(QMainWindow):
 
     # Progress
 
-    def _chapter_opened(self, url: str, title: str):
+    def _chapter_opened(self, url: str, title: str, novel_url: str = ""):
+        """novel_url: the novel's page, on sites whose chapter links don't
+        name the novel."""
         novel = self.repo.get_by_id(self.novel_id)
         if novel is None:
             return
         chapter, ambiguous = reading.chapter_from_page(url, title)
-        if chapter is None or matching._find_by_url([novel], url) is None:
+        if chapter is None or matching._find_by_url([novel], novel_url or url) is None:
             self.chapter_label.setText("")
+            self._show_box()
             return
         chapter = ch.resolve_reported(chapter, ambiguous, novel.chapter_list)
         self.chapter = chapter
@@ -622,6 +918,7 @@ class ReaderWindow(QMainWindow):
         # looking at the last chapter can't lose your place.
         if chapter == novel.next_chapter and not novel.is_up_to_date:
             self.repo.advance_progress(self.novel_id, chapter)
+            self._set_back(None)
             self.progress_changed.emit(self.novel_id, chapter)
         self._show_progress()
 
@@ -629,20 +926,25 @@ class ReaderWindow(QMainWindow):
         novel = self.repo.get_by_id(self.novel_id)
         if novel is None or self.chapter is None:
             return
-        text = "Chapter " + self.chapter
+        text = ch.named(self.chapter, "Chapter")
         if novel.latest_chapter:
-            text += " / " + novel.latest_chapter
+            text += " / " + ch.display(novel.latest_chapter)
         is_current = novel.current_chapter == self.chapter
         if not is_current and novel.current_chapter is not None:
-            text += "  (your progress: " + novel.current_chapter + ")"
+            text += "  (your progress: " + ch.display(novel.current_chapter) + ")"
         self.chapter_label.setText(text)
-        self.progress_action.setVisible(not is_current)
+        self.progress_button.setVisible(not is_current)
+        if self.back_to is not None and self.back_to[0] == self.chapter:
+            self._set_back(None)
+        if not self._is_typing():
+            self._show_box()
 
     def _set_progress(self):
         if self.chapter is None:
             return
         self.repo.update_chapter_progress(self.novel_id, self.chapter)
         self.progress_changed.emit(self.novel_id, self.chapter)
+        self._set_back(None)
         self._show_progress()
 
     # Reading out loud
@@ -662,9 +964,13 @@ class ReaderWindow(QMainWindow):
         self.text.setProperty("listening", True)
         self.pause_action.setChecked(False)
         self.listen_bar.show()
-        # From what is on the screen, not from the top
-        self._call_text("findFirstShown")
-        self._read_chapter(self.text.property("firstShown"))
+        self._read_from_here()
+
+    def _read_from_here(self):
+        """Read from what is on the screen, not from the top."""
+        if self.listening and self.page_url:
+            self._call_text("findFirstShown")
+            self._read_chapter(self.text.property("firstShown"))
 
     def _make_listener(self) -> bool:
         try:
@@ -699,8 +1005,8 @@ class ReaderWindow(QMainWindow):
         if not self.listening:
             return
         script = []
-        if self.early_result is not None and self.continue_action.isChecked():
-            script = self._make_script(self.early_result)
+        if self.ahead.result is not None and self.continue_action.isChecked():
+            script = self._make_script(self.ahead.result)
         self.listener.prepare(script)
 
     def _set_continue(self, enabled: bool):
@@ -740,9 +1046,9 @@ class ReaderWindow(QMainWindow):
         box = QMessageBox(self)
         box.setWindowTitle("Paradox Not Found")
         box.setText("Reading out loud needs Paradox, a separate program with the voices.")
-        box.setInformativeText("If it's already set up, choose its folder. Otherwise see how to install it.")
+        box.setInformativeText("If it's already set up, choose its folder. Otherwise you can download it from its page.")
         choose = box.addButton("Choose Folder\u2026", QMessageBox.ButtonRole.AcceptRole)
-        web = box.addButton("How to Install", QMessageBox.ButtonRole.HelpRole)
+        web = box.addButton("Download Paradox", QMessageBox.ButtonRole.HelpRole)
         box.addButton(QMessageBox.StandardButton.Cancel)
         box.exec()
         if box.clickedButton() is web:
@@ -790,8 +1096,8 @@ class ReaderWindow(QMainWindow):
     def _use_readers(self):
         narrator, others = self._readers()
         is_new = False
-        if self.shown is not None:
-            script = self._make_script(self.shown)
+        if self.page_text is not None:
+            script = self._make_script(self.page_text)
             is_new = script != self.script
         if is_new:
             # Paragraphs are cut up differently now, so start this one again
@@ -815,7 +1121,12 @@ class ReaderWindow(QMainWindow):
 
         Touchpads send a phase with their events. Those are smooth already, so
         the page just follows them."""
-        if watched is self.text_view:
+        if watched is self.chapter_box:
+            if event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
+                self._show_box()
+                self._focus_page()
+                return True
+        elif watched is self.text_view:
             if event.type() == QEvent.Type.Wheel:
                 notches = event.angleDelta().y() / 120
                 pixels = event.pixelDelta().y()
@@ -836,6 +1147,9 @@ class ReaderWindow(QMainWindow):
         """Scrolling keys and shortcuts, wherever the keyboard focus is."""
         modifiers = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
         key = event.key()
+        if key == Qt.Key.Key_F11 or (key == Qt.Key.Key_Escape and self.isFullScreen()):
+            self._switch_full_screen()
+            return True
         if modifiers in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.ShiftModifier):
             scroll_keys = (Qt.Key.Key_Down, Qt.Key.Key_Up, Qt.Key.Key_PageDown, Qt.Key.Key_PageUp,
                            Qt.Key.Key_Space, Qt.Key.Key_Home, Qt.Key.Key_End)
@@ -865,7 +1179,8 @@ class ReaderWindow(QMainWindow):
             self.scroll = float(result["scroll"])
 
     def _save_position(self):
-        if self.novel_id and self.chapter and self.page_url:
+        # After a jump, the place you jumped from stays saved
+        if self.novel_id and self.chapter and self.page_url and self.back_to is None:
             self.positions.save(self.novel_id, self.page_url, self.chapter, self.scroll)
 
     # Toolbar
@@ -877,52 +1192,65 @@ class ReaderWindow(QMainWindow):
         self._follow("previous")
 
     def _follow(self, direction: str):
-        if direction == "next" and self._use_early():
+        if self._is_finding_start():
+            return   # the page in the browser is the previous novel's
+        if direction == "next" and self.page_url and self.ahead.url:
+            self._open_ahead()
             return
+        page = self.page
 
         def answered(found):
-            if not found and not self.closing:
+            if not found and not self.closing and page is self.page:
                 self._open_neighbour(direction)
         self._run_script(self.page, "window.loyReader ? loyReader.follow(" + json.dumps(direction) + ") : false",
                          answered)
 
-    def _neighbour_url(self, direction: str) -> str:
-        """Without a link on the page, work the next chapter's link out."""
-        novel = self.repo.get_by_id(self.novel_id)
-        if novel is not None and self.chapter is not None and self.chapter.isdigit():
-            number = int(self.chapter) + 1
-            if direction == "previous":
-                number = int(self.chapter) - 1
-            last = novel.latest_chapter
-            if number >= 1 and (last is None or not ch.is_newer(str(number), last)):
-                return reading.chapter_url(novel.source_url, str(number), self.page_url)
-        return ""
-
     def _open_neighbour(self, direction: str):
-        url = self._neighbour_url(direction)
+        """Without a link on the page, work the next chapter's link out."""
+        url = self._neighbour_link(direction)
         if url:
-            self.view.setUrl(QUrl(url))
+            self._open_page(url)
         else:
             message = f"There's no {direction} chapter link on this page."
             self.statusBar().showMessage(message, 5000)
             if self.listening and not self.listener.active:
                 self._stop_listening(message)
 
+    def _neighbour_link(self, direction: str) -> str:
+        novel = self.repo.get_by_id(self.novel_id)
+        url = ""
+        if novel is not None and self.chapter is not None and self.chapter.isdigit():
+            number = int(self.chapter) + 1
+            if direction == "previous":
+                number = int(self.chapter) - 1
+            last = novel.latest_chapter
+            if number >= 1 and (last is None or not ch.is_newer(str(number), last)):
+                url = reading.find_link(novel.source_url, str(number),
+                                        self.links.get(novel._id, {}), self.page_url)
+        return url
+
     def _set_reader_mode(self, enabled: bool):
         _save_setting("reader_mode", enabled)
         self._show_view()
+        if not enabled:
+            self._stop_ahead()
+        elif self.page_url and self.chapter:
+            self._load_ahead()
 
     def _set_block_ads(self, enabled: bool):
         _save_setting("reader_block_ads", enabled)
         self.interceptor.enabled = enabled
         self._update_filters()
-        self._forget_early()
-        self.page_url = ""         # read the page again once it has reloaded
-        self.checks = 0
-        self.loading = True
-        self._show_view()
+        self._stop_ahead()
+        # Read the page again once it has reloaded, and stay where you are
+        if self.page_url:
+            self._read_scroll()
+            self.restore_url = self.page_url
+            self.restore_scroll = self.scroll
+        if self._is_finding_start():
+            return
         self.view.reload()
-        self.check_timer.start()
+        self._start_loading()
 
     def _change_font(self, step: int):
         self.font_size = _limit(self.font_size + step, DEFAULT_FONT_SIZE, FONT_SIZES)
@@ -957,9 +1285,7 @@ class ReaderWindow(QMainWindow):
     def _open_in_browser(self):
         webbrowser.open(self.page.url().toString())
 
-    def _show_blocked_link(self, page, host: str):
-        if page is not self.page:
-            return
+    def _show_blocked_link(self, host: str):
         self.statusBar().showMessage(f"Stopped the page from opening {host}", 5000)
 
     # Ad filters
@@ -995,15 +1321,35 @@ class ReaderWindow(QMainWindow):
         self.closing = True
         self.check_timer.stop()
         self.scroll_timer.stop()
-        self._forget_early()
+        self.ahead_timer.stop()
         self._save_position()
         # The pages have to go before their profile
         self.view.setPage(None)
-        self.early_view.setPage(None)
         self.page.deleteLater()
-        self.early_page.deleteLater()
+        self.ahead.page.deleteLater()
         event.accept()
         self.deleteLater()
+
+
+def self_check(app) -> None:
+    """Raise an error if the reader can't read a page (see main.check_reader)."""
+    window = ReaderWindow(None)
+    result = []
+    text = "This is a test page. " * 30
+    # The script is added to every page, so it has to answer on this one
+    window.page.loadFinished.connect(lambda ok: window._run_script(
+        window.page, 'loyReader.read({"selectors": []})', result.append))
+    window.page.setHtml(f"<h1>Chapter 1</h1><div><p>{text}</p></div>", QUrl("https://example.com/chapter-1"))
+    deadline = time.monotonic() + 120
+    while not result and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+    window.close()
+    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    if not result:
+        raise RuntimeError("The browser engine didn't answer")
+    if not result[0] or not result[0]["blocks"]:
+        raise RuntimeError(f"The reader found no text on the test page: {result[0]}")
 
 
 def _limit(value, default: int, limits: tuple) -> int:

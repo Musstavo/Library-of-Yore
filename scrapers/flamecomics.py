@@ -49,6 +49,31 @@ def _join(value) -> str:
     return str(value or "").strip()
 
 
+def _page_props(html: str) -> dict:
+    """The data embedded in a novel/series page. Raises ValueError without it."""
+    script = BeautifulSoup(html, "html.parser").find("script", id="__NEXT_DATA__")
+    if not script or not script.string:
+        raise ValueError("no embedded data")
+    try:
+        props = json.loads(script.string)["props"]["pageProps"]
+    except (KeyError, TypeError) as e:
+        raise ValueError(str(e)) from e
+    return props if isinstance(props, dict) else {}
+
+
+def links_from_page(html: str, kind: str, item_id: str) -> dict:
+    """{chapter number: link}. A number listed twice keeps its newest entry."""
+    links = {}
+    for entry in _page_props(html).get("chapters") or []:
+        if not isinstance(entry, dict):
+            continue
+        number = chapters.parse_chapter(entry.get("chapter"))
+        token = str(entry.get("token") or "")
+        if number is not None and re.fullmatch(r"[0-9a-z]+", token, re.IGNORECASE):
+            links.setdefault(number, f"{BASE_URL}/{kind}/{item_id}/{token}")
+    return links
+
+
 def parse_page(html: str, kind: str, item_id: str, result: ScraperResult) -> ScraperResult:
     """Fill a ScraperResult from a Flame novel/series page's HTML."""
     soup = BeautifulSoup(html, "html.parser")
@@ -129,6 +154,16 @@ class FlameComicsScraper(BaseScraper):
     def canonical_page_url(self, url: str) -> str:
         parsed = canonical_url(url)
         return parsed[2] if parsed else (url or "").strip()
+
+    def chapter_links(self, url: str, chapter: str) -> dict:
+        parsed = canonical_url(url)
+        if not parsed:
+            return {}
+        kind, item_id, page_url = parsed
+        try:
+            return links_from_page(fetch_html(page_url, must_contain="__NEXT_DATA__"), kind, item_id)
+        except ValueError as e:
+            raise FetchError(f"Couldn't read Flame Comics page data: {e}") from e
 
     def scrape(self, url: str) -> ScraperResult:
         result = ScraperResult(source_name=self.SOURCE_NAME)

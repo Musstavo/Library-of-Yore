@@ -1,10 +1,47 @@
 @echo off
-echo Building Library of Yore (single-file portable)...
-python -m PyInstaller --name LibraryOfYore --onefile --windowed --noconfirm --clean --icon assets\logo.ico --add-data "scrapers;scrapers" --add-data "database;database" --add-data "ui;ui" --add-data "utils;utils" --add-data "assets;assets" --add-data "config.py;." --hidden-import scrapers.novelfire --hidden-import scrapers.novelphoenix --hidden-import scrapers.wuxiaworld --hidden-import scrapers.freewebnovel --hidden-import scrapers.flamecomics --hidden-import scrapers.mangafire --hidden-import utils.chapters --hidden-import utils.matching --hidden-import utils.importing --hidden-import utils.exporting --hidden-import utils.updates --hidden-import ui.import_dialog --hidden-import database.connection --hidden-import database.models --hidden-import database.legacy_mongo --hidden-import startup --hidden-import PyQt6.QtNetwork --hidden-import tinydb --hidden-import pymongo --hidden-import gridfs --hidden-import openpyxl --hidden-import PIL --hidden-import playwright --hidden-import requests --hidden-import bs4 --hidden-import dateutil --hidden-import adblock --hidden-import utils.reading --hidden-import utils.adblock --hidden-import utils.listening --hidden-import ui.reader_window --hidden-import ui.listener --hidden-import ui.speaker_menus --hidden-import PyQt6.QtMultimedia --hidden-import PyQt6.QtQml --hidden-import PyQt6.QtQuick --hidden-import PyQt6.QtWebEngineCore --hidden-import PyQt6.QtWebEngineWidgets --exclude-module numpy --exclude-module pandas --exclude-module matplotlib main.py
+REM One-click build. Double-click it for the portable app (dist\LibraryOfYore.exe).
+REM build_release.bat runs it with --release for everything a release needs.
+REM The packages go into .build_env, so your own Python isn't changed.
+setlocal
+cd /d "%~dp0"
+
+set "PY=python"
+%PY% --version >nul 2>&1
+if not errorlevel 1 goto :found
+set "PY=py -3"
+%PY% --version >nul 2>&1
+if not errorlevel 1 goto :found
+echo [ERROR] Python not found. Install Python 3.10 or newer from https://www.python.org
+echo         and tick "Add python.exe to PATH".
+goto :failed
+
+:found
+set "ENV_PY=.build_env\Scripts\python.exe"
+if exist "%ENV_PY%" "%ENV_PY%" -m pip --version >nul 2>&1
+if exist "%ENV_PY%" if not errorlevel 1 goto :packages
+echo Setting up the build folder (only the first time)...
+%PY% -m venv --clear .build_env
+if errorlevel 1 goto :failed
+
+:packages
+echo Installing the packages. The first time this downloads about 300 MB...
+"%ENV_PY%" -m pip install --quiet --disable-pip-version-check --upgrade -r requirements.txt
 if errorlevel 1 (
-    echo Build failed!
-    pause
-    exit /b 1
+    echo [ERROR] The packages couldn't be installed. Check your internet connection.
+    goto :failed
 )
-echo Build complete! Single portable exe: dist\LibraryOfYore.exe
+
+"%ENV_PY%" build.py %*
+if errorlevel 1 goto :failed
+
+echo.
+echo SUCCESS!
+if exist release\SHA256.txt start "" release
 pause
+exit /b 0
+
+:failed
+echo.
+echo The build didn't finish. The reason is above.
+pause
+exit /b 1

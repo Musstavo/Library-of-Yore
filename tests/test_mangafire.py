@@ -378,8 +378,10 @@ def test_every_detector_site_is_registered_in_manifest_background_and_popup():
 
 def test_build_scripts_bundle_the_scraper():
     root = Path(__file__).resolve().parent.parent
-    for name in ("build.py", "build.bat", "build_release.bat"):
-        assert "scrapers.mangafire" in (root / name).read_text("utf-8"), name
+    assert "scrapers.mangafire" in (root / "build.py").read_text("utf-8")
+    # The batch files have no list of their own: they run build.py
+    assert "build.py" in (root / "build.bat").read_text("utf-8")
+    assert "build.bat" in (root / "build_release.bat").read_text("utf-8")
 
 
 # Real-page text shapes

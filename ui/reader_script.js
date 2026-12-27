@@ -8,6 +8,7 @@
     const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "IFRAME", "INS", "FORM",
         "INPUT", "SELECT", "TEXTAREA", "SVG", "VIDEO", "AUDIO", "NAV", "TEMPLATE"]);
     const MIN_TEXT = 300;
+    const MIN_BREAKS = 4;
     // The last chapter copied, for sites that change chapters without reloading
     let lastPage = "";
     let lastText = "";
@@ -18,12 +19,27 @@
             || parseFloat(style.fontSize) === 0;
     }
 
+    // Text that stands in an element itself, for sites that separate
+    // paragraphs with line breaks instead (NovelHall)
+    function looseLength(box) {
+        let breaks = 0;
+        let length = 0;
+        for (const node of box.childNodes) {
+            if (node.nodeType === Node.TEXT_NODE) {
+                length += node.textContent.trim().length;
+            } else if (node.tagName === "BR") {
+                breaks += 1;
+            }
+        }
+        return breaks >= MIN_BREAKS ? length : 0;
+    }
+
     // The element whose own paragraphs hold the most text
     function findChapter() {
         let best = null;
         let bestLength = 0;
-        for (const box of document.querySelectorAll("article, main, section, div")) {
-            let length = 0;
+        for (const box of document.querySelectorAll("article, main, section, div, span")) {
+            let length = looseLength(box);
             for (const child of box.children) {
                 if (child.tagName === "P") { length += child.textContent.trim().length; }
             }
@@ -48,7 +64,30 @@
                 if (/chapter\s*\d/i.test(text) && text.length < 200) { return text; }
             }
         }
-        return document.title;
+        // Titles without the word "chapter", such as "12 The Last Guest"
+        const first = document.querySelector("h1");
+        const text = first ? first.innerText.trim() : "";
+        return text && text.length < 200 && document.title.includes(text) ? text : document.title;
+    }
+
+    // The novel's page, on a site whose chapter links don't name the novel
+    function findNovel() {
+        const link = document.getElementById("novel-link");
+        return link && link.href && sameSite(link.href) ? link.href : "";
+    }
+
+    // The site's own next/previous chapter link
+    function findLink(direction) {
+        const words = direction === "next" ? "next" : "prev|previous";
+        const wanted = new RegExp("^[^a-z]*(" + words + ")( chapter)?[^a-z]*$", "i");
+        const here = location.href.split("#")[0];
+        for (const link of document.querySelectorAll("a[href]")) {
+            const target = link.href.split("#")[0];
+            if (!/^https?:/.test(target) || target === here || !sameSite(target)) { continue; }
+            const labels = [link.textContent, link.title, link.getAttribute("aria-label"), link.rel];
+            if (labels.some((label) => label && wanted.test(label.trim()))) { return link; }
+        }
+        return null;
     }
 
     function sameSite(link) {
@@ -85,9 +124,12 @@
             if (tag !== "BR" && isHidden(node)) { continue; }
             if (source === chapter && isAdBox(node)) { continue; }
             if (tag === "IMG") {
-                if (/^https:/.test(node.currentSrc) && sameSite(node.currentSrc)) {
+                // currentSrc is empty until a picture loads, and in a page that
+                // is loaded ahead a "lazy" one never does
+                const address = node.currentSrc || node.src;
+                if (/^https:/.test(address) && sameSite(address)) {
                     const image = document.createElement("img");
-                    image.setAttribute("src", node.currentSrc);
+                    image.setAttribute("src", address);
                     image.setAttribute("alt", node.alt);
                     target.appendChild(image);
                 }
@@ -174,27 +216,12 @@
         return blocks;
     }
 
-    function findLink(direction) {
-        const words = direction === "next" ? "next" : "prev|previous";
-        const wanted = new RegExp("^[^a-z]*(" + words + ")( chapter)?[^a-z]*$", "i");
-        const here = location.href.split("#")[0];
-        for (const link of document.querySelectorAll("a[href]")) {
-            const target = link.href.split("#")[0];
-            if (!/^https?:/.test(target) || target === here || !sameSite(target)) { continue; }
-            const labels = [link.textContent, link.title, link.getAttribute("aria-label"), link.rel];
-            for (const label of labels) {
-                if (label && wanted.test(label.trim())) {
-                    return link;
-                }
-            }
-        }
-        return null;
-    }
-
     window.loyReader = {
         // The chapter on this page (no blocks if there is none)
         read(options) {
-            const answer = { url: location.href, title: document.title, heading: "", blocks: [] };
+            const answer = {
+                url: location.href, title: document.title, heading: "", blocks: [], novel: "", next: "",
+            };
             if (options.selectors.length && window.loyAdsHidden !== true) {
                 window.loyAdsHidden = true;
                 hideAds(options.selectors);
@@ -206,6 +233,9 @@
             const column = document.createElement("div");
             copyInto(column, chapter, chapter);
             answer.heading = findHeading();
+            answer.novel = findNovel();
+            const next = findLink("next");
+            answer.next = next ? next.href : "";
             // Some sites repeat the title as the first line
             const first = column.firstElementChild;
             if (first && first.textContent.trim() === answer.heading) { first.remove(); }
@@ -221,12 +251,7 @@
             const box = document.scrollingElement;
             if (box) { box.scrollTop = part * (box.scrollHeight - box.clientHeight); }
         },
-        // The address of the site's own next/previous chapter link
-        address(direction) {
-            const link = findLink(direction);
-            return link ? link.href : "";
-        },
-        // Clicks that link
+        // Clicks the site's own next/previous chapter link
         follow(direction) {
             const link = findLink(direction);
             if (link) { link.click(); }

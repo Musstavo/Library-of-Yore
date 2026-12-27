@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Library of Yore — Reading Tracker",
-  "version": "2.4.0",
+  "version": "3.1.0",
   "description": "Automatically tracks your reading progress on novel sites and syncs to Library of Yore.",
 
   "icons": {
@@ -39,7 +39,11 @@
         "*://flamecomics.xyz/*",
         "*://www.flamecomics.xyz/*",
         "*://mangafire.to/*",
-        "*://www.mangafire.to/*"
+        "*://www.mangafire.to/*",
+        "*://mvlempyr.io/*",
+        "*://www.mvlempyr.io/*",
+        "*://novelhall.com/*",
+        "*://www.novelhall.com/*"
       ],
       "js": ["content.js"],
       "run_at": "document_idle"

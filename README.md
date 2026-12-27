@@ -12,7 +12,7 @@ Built with Python and PyQt6 — stored locally, no database server required.
 [![PyQt6](https://img.shields.io/badge/PyQt6-6.4+-green.svg)](https://riverbankcomputing.com/software/pyqt)
 [![Storage](https://img.shields.io/badge/Storage-Local%20JSON-lightgrey.svg)]()
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.4.0-orange.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-3.1.0-orange.svg)](CHANGELOG.md)
 
 </div>
 
@@ -22,9 +22,9 @@ Built with Python and PyQt6 — stored locally, no database server required.
 
 **Library of Yore** is a desktop application for tracking your web novel and manga reading progress. Paste a novel or series URL and it automatically fetches the title, author, cover, synopsis, and latest chapter. Track where you left off, filter by status, export your library (Excel, CSV, JSON or XML), and import a library from a file, including the library exports of NovelPhoenix and MangaFire.
 
-A companion **browser extension** lets your reading progress update automatically as you read, on every supported reading site including **Flame Comics novels and manga** and **MangaFire**, even when the app window is closed, since Library of Yore runs quietly in the system tray.
+A companion **browser extension** lets your reading progress update automatically as you read, on every supported reading site, even when the app window is closed, since Library of Yore runs quietly in the system tray.
 
-Supports **Novelfire**, **NovelPhoenix**, **Wuxiaworld**, **FreeWebNovel**, **Flame Comics** (web novels and manga), and **MangaFire** (manga).
+Supports **Novelfire**, **NovelPhoenix**, **Wuxiaworld**, **FreeWebNovel**, **MVLEMPYR**, **NovelHall**, **Flame Comics** (web novels and manga), and **MangaFire** (manga).
 
 ---
 
@@ -38,8 +38,8 @@ Supports **Novelfire**, **NovelPhoenix**, **Wuxiaworld**, **FreeWebNovel**, **Fl
 | **Updated Badge** | Cards that received new data during auto-refresh show a gold Updated badge |
 | **Chapter Tracking** | Decimal chapters (2.5, 0.01), a real "Not started" state, chapters behind, and completion %. +1 and progress follow each site's full chapter list, including gaps, chapter 0 and locked (paid) chapters |
 | **Novels and Manga** | Each entry is a novel or a manga; a novel and its manhwa adaptation are tracked separately and never mixed up |
-| **Built-in Reader** | **Read** opens your current chapter in the app as clean text, with previous/next, text size and width controls, color themes and ad blocking. Moving on to the next chapter updates your progress. For novels, not manga |
-| **Listen** | The reader can read chapters out loud with [Paradox](https://github.com/NurAbir/Paradox), a separate local text-to-speech program. Voice, speed, pause, and going on to the next chapter |
+| **Built-in Reader** | **Read** opens your current chapter in full screen as clean text, and loads the next chapter while you read, so **Next** opens it at once. It has previous/next buttons, a box to go to any chapter by its number, text size and width controls, color themes and optional ad blocking (off by default). Moving on to the next chapter updates your progress. Included in both downloads, nothing extra to install. For novels, not manga |
+| **Listen** | The reader can read chapters out loud with [Paradox](https://github.com/NurAbir/Paradox), a separate local text-to-speech program. Voices, speed, pause, and going on to the next chapter |
 | **Status Management** | Ongoing, Completed, Hiatus, Dropped, Planned. Auto-refresh never overrides a novel you marked Dropped or Planned |
 | **Search & Filter** | Filter by status, search by title/author/notes, sort by last read / rating / progress |
 | **Cover Storage** | Images stored as local files — your entire library lives in one JSON file plus a covers folder, no server required |
@@ -50,7 +50,7 @@ Supports **Novelfire**, **NovelPhoenix**, **Wuxiaworld**, **FreeWebNovel**, **Fl
 | **Opens Maximized** | Detects your screen size on launch and opens windowed full-screen, so you're never stuck with a cramped default window |
 | **System Tray** | Closing the window hides the app to the tray — the API server keeps running in the background. **File -> Exit** or the tray's **Quit** fully exits. Turn off **File -> Keep Running in Tray When Closed** to quit on close instead |
 | **Start with Windows** | Optional, asks permission on first launch. Starts hidden in the tray at login; toggle it any time under **File -> Start with Windows** (no admin rights) |
-| **Browser Extension** | Auto-updates your chapter progress as you read on Novelfire, NovelPhoenix, Wuxiaworld, FreeWebNovel, Flame Comics (novels and manga) and MangaFire, even with the window hidden. **Add to Library** straight from a series or chapter page |
+| **Browser Extension** | Auto-updates your chapter progress as you read on Novelfire, NovelPhoenix, Wuxiaworld, FreeWebNovel, MVLEMPYR, NovelHall, Flame Comics (novels and manga) and MangaFire, even with the window hidden. **Add to Library** straight from a series or chapter page |
 | **Single-File Portable** | Distributes as one standalone `.exe` — no installation required |
 
 ---
@@ -63,6 +63,8 @@ Supports **Novelfire**, **NovelPhoenix**, **Wuxiaworld**, **FreeWebNovel**, **Fl
 | [NovelPhoenix](https://novelphoenix.com) | Novels | Yes | Yes | Yes | Yes (JSON, CSV, XML) |
 | [Wuxiaworld](https://www.wuxiaworld.com) | Novels | Yes | Yes | Yes | The site has no export |
 | [FreeWebNovel](https://freewebnovel.com) | Novels | Yes | Yes | Yes | The site has no export |
+| [MVLEMPYR](https://www.mvlempyr.io) | Novels | Yes | Yes | Yes | Not known |
+| [NovelHall](https://www.novelhall.com) | Novels | Yes | Yes | Yes | Not known |
 | [Flame Comics](https://flamecomics.xyz) | Novels | Yes | Yes | Yes | Not known |
 | [Flame Comics](https://flamecomics.xyz) | Manga / manhwa | Yes | Yes | Yes | Not known |
 | [MangaFire](https://mangafire.to) | Manga / manhwa / manhua | Yes | Yes | No (latest chapter only) | Yes (CSV, XML, TXT) |
@@ -72,7 +74,8 @@ Supports **Novelfire**, **NovelPhoenix**, **Wuxiaworld**, **FreeWebNovel**, **Fl
 - **Importing a site's library export:** these exports list titles but no links, so after importing, each title is looked up on that site in the background (NovelPhoenix/Novelfire: the page made from the title, then the site's search; MangaFire: the site's search). A page is used only if its title matches exactly; anything not found is listed so you can paste its link in Edit. MangaFire's search needs a real browser, so a large MangaFire import takes a while (several seconds per title).
 - **Full chapter list:** (every site except MangaFire, see below) the app knows every chapter the site has, so **+1** follows the real list (2 -> 2.5 -> 3, gaps skipped), progress counts real chapters, and locked (paid) chapters are counted separately. How it's known:
   - **Flame Comics** and **Wuxiaworld** send their chapter data with the novel page.
-  - **Novelfire, NovelPhoenix** and **FreeWebNovel** number chapter links 1, 2, 3 … with no gaps, so the site's chapter count is the whole list (no need to download dozens of list pages).
+  - **NovelHall** lists 500 chapters to a page. The app reads all the pages, so adding a very long novel can take some seconds; later checks load only the first and the last page. Chapters the site skips are skipped by **+1** too. A few novels start again at chapter 1 in each book or volume; those chapters are shown as **Book 3 Ch. 17**, and **+1** goes from the last chapter of a book to the first of the next.
+  - **Novelfire, NovelPhoenix, FreeWebNovel** and **MVLEMPYR** number chapter links 1, 2, 3 … with no gaps, so the site's chapter count is the whole list (no need to download dozens of list pages).
   - **Wuxiaworld** novels numbered "book.chapter" (Coiling Dragon's 21.044 is book 21, chapter 44) get their list from the books too, since 2.4.0. Only when a novel's books don't add up exactly does it fall back to the next whole chapter; paid advance chapters are still counted as locked.
 - **Sites that block plain requests** (for example with a Cloudflare "Just a moment..." check) are loaded in a real browser automatically: Microsoft Edge, which every Windows 10/11 PC has, or Google Chrome.
 - **MangaFire** identifies a series by a short id that never changes (`/title/{id}-{slug}`; older `/manga/...` and `/read/...` links redirect to it), so a saved series keeps matching even if the slug changes. It lists chapters per language; the app reads the list in the language you saved (or English), records the newest chapter, and ignores a language that shows only a single chapter in favour of one with a full list. It loads the page in a real browser (Microsoft Edge or Google Chrome must be installed), so fetching can take about 20 seconds. It doesn't keep the full list yet, so progress uses whole chapters up to the latest, and the site's Completed/Releasing status isn't read.
@@ -89,7 +92,7 @@ The **Library of Yore Browser Extension** detects which chapter you are reading 
 ### How It Works
 
 1. Library of Yore runs a small local API server on `localhost:7337`
-2. The extension watches the current tab and detects the chapter number, from the URL or, on Flame Comics, from the page title (on MangaFire, from the chapter shown on the page, because its reader URL carries only an internal chapter id). It also notices chapter changes that happen without a page reload (Flame's Previous/Next buttons)
+2. The extension watches the current tab and detects the chapter number, from the URL or, on Flame Comics, from the page title (on MangaFire and NovelHall, from the chapter shown on the page, because their chapter links carry only an internal id). It also notices chapter changes that happen without a page reload (Flame's Previous/Next buttons)
 3. When you advance to a new chapter it sends the update to the app (with **Auto-sync** turned on in the popup's settings, and only for novels matched by their URL; otherwise press **Sync**)
 4. The app writes it to your local library file and refreshes the card — even if the main window is hidden
 5. On a series or chapter page that isn't in your library yet, the popup offers **Add to Library**: the entry is created at once (with the chapter you're on) and the app fetches its cover and chapters in the background
@@ -148,7 +151,7 @@ No database server to install — everything is stored locally in a JSON file.
 ### 1. Get Library of Yore
 
 **Option A — Portable (Recommended)**
-Download `LibraryOfYore.exe` from the [Releases](https://github.com/NurAbir/Library-of-Yore/releases) page. Drop it anywhere and run it. No installation needed.
+Download `LibraryOfYore.exe` from the [Releases](https://github.com/NurAbir/Library-of-Yore/releases) page. Drop it anywhere and run it. No installation needed, and the built-in reader is included.
 
 **Option B — Installer**
 Download `LibraryOfYore_Setup.exe` and run it to install to Program Files with a Start Menu shortcut.
@@ -211,11 +214,16 @@ python build.py --folder
 # Clean old build artifacts first
 python build.py --clean
 
-# Or just double-click the batch file
-build.bat
+# Everything a release needs, in release/ (needs Inno Setup 6 on Windows)
+python build.py --release
 ```
 
-> **Note:** `build.bat` produces a single `dist\LibraryOfYore.exe`. The first launch after a fresh build is ~2–4 seconds slower as PyInstaller extracts itself; subsequent launches are faster.
+On Windows you only need Python. Double-click one of these, and it installs the packages (into `.build_env`, so your own Python isn't changed), builds, and checks that the built-in reader works:
+
+- **`build.bat`**: the portable app, `dist\LibraryOfYore.exe`
+- **`build_release.bat`**: everything for a release, in the `release\` folder: the portable app, the installer, the browser extension's zip and `SHA256.txt`
+
+> **Note:** the portable app is one large file (about 250 MB; the installer is about 170 MB), because the reader needs a browser engine. It unpacks itself to a temporary folder every time it starts, so it opens more slowly than the installed app.
 
 ### Linux
 
@@ -249,8 +257,8 @@ It copies the app to `~/.local/bin` and adds a menu entry with an icon, without 
 ### Creating a Windows Installer (optional)
 
 1. Install [Inno Setup 6](https://jrsoftware.org/isdl.php)
-2. Run `build_release.bat` — it builds the exe and then calls Inno Setup automatically
-3. Output: `installer\LibraryOfYore_Setup.exe`
+2. Double-click `build_release.bat`: it builds the app and then calls Inno Setup automatically
+3. Output: `release\LibraryOfYore_Setup.exe`
 
 ---
 
@@ -263,9 +271,9 @@ Library-of-Yore/
 |-- config.py               # App configuration, paths, asset loader
 |-- startup.py              # Opt-in "Start with Windows" via the per-user Run registry key
 |-- requirements.txt        # Python dependencies
-|-- build.py                # PyInstaller build script (--folder / default onefile)
-|-- build.bat               # One-click single-file portable build
-|-- build_release.bat       # Full automated build + Inno Setup installer
+|-- build.py                # PyInstaller build script (default onefile / --folder / --release), checks the reader in every build
+|-- build.bat               # One click: installs the packages and builds the portable app
+|-- build_release.bat       # One click: portable app, installer, extension zip and checksums in release\
 |-- installer.iss           # Inno Setup installer config (folder-mode build)
 |-- .gitignore
 |-- LICENSE
@@ -297,6 +305,8 @@ Library-of-Yore/
 |   |-- novelphoenix.py     # NovelPhoenix.com scraper (requests + Playwright fallback)
 |   |-- wuxiaworld.py       # Wuxiaworld.com scraper
 |   |-- freewebnovel.py     # FreeWebNovel.com scraper
+|   |-- mvlempyr.py         # MVLEMPYR scraper (novel page + the site's chapter feed)
+|   |-- novelhall.py        # NovelHall scraper
 |   |-- flamecomics.py      # Flame Comics scraper (novels + manga, reads the page's embedded chapter data)
 |   `-- mangafire.py        # MangaFire scraper (manga; identifies a series by its stable id, reads the rendered chapter links)
 |
@@ -305,7 +315,10 @@ Library-of-Yore/
 |   |-- main_window.py      # Primary window (grid, sidebar, toolbar, system tray, refresh/update timers)
 |   |-- novel_card.py       # Individual novel card widget
 |   |-- add_novel_dialog.py # Add/Edit novel with live scraping
-|   `-- import_dialog.py    # Import preview + background worker that finds links, details and covers
+|   |-- import_dialog.py    # Import preview + background worker that finds links, details and covers
+|   |-- reader_window.py    # Built-in reader: loads a chapter's page and shows its text, chapter number box, loads the next chapter ahead
+|   |-- reader_script.js    # Runs in the site's page and copies the chapter's text out of it
+|   `-- reader_text.qml     # Draws the text, with smooth scrolling
 |
 |-- utils/
 |   |-- helpers.py          # Image download, resize, bytes-to-pixmap
@@ -313,7 +326,9 @@ Library-of-Yore/
 |   |-- matching.py         # Matching a URL or title to a saved entry; duplicate check
 |   |-- importing.py        # Reading CSV/JSON/XML/TXT library files, import plan, filling in imported entries
 |   |-- exporting.py        # Excel, CSV, JSON and XML export
-|   `-- updates.py          # GitHub "new version available" check
+|   |-- updates.py          # GitHub "new version available" check
+|   |-- reading.py          # Chapter links (built, or asked from the site) and saved positions for the reader
+|   `-- adblock.py          # Optional ad blocking for the reader (EasyList)
 |
 |-- tests/                  # pytest suite: python -m pytest tests
 `-- tools/
@@ -381,6 +396,12 @@ All data is stored **locally** — nothing leaves your machine, and no database 
 To add a new scraper site, inherit from `BaseScraper` in `scrapers/`, implement `scrape()`, and register it in `scrapers/__init__.py`.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for full details.
+
+### Contributors
+
+Thanks to everyone who has helped build Library of Yore:
+
+- [@Musstavo](https://github.com/Musstavo): Linux support ([#11](https://github.com/NurAbir/Library-of-Yore/pull/11)) and the option to quit when the window is closed ([#13](https://github.com/NurAbir/Library-of-Yore/pull/13)), both in 2.5.0; the built-in reader ([#15](https://github.com/NurAbir/Library-of-Yore/pull/15)) in 3.0.0
 
 ---
 

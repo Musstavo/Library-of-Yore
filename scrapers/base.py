@@ -2,7 +2,7 @@
 import re
 import threading
 from dataclasses import dataclass, field
-from typing import Callable, Optional, List
+from typing import Callable, Dict, List, Optional
 from datetime import datetime
 from urllib.parse import urlparse
 
@@ -95,6 +95,14 @@ class BaseScraper:
         saved as an entry's Source URL can't stop future URL matching.
         Scrapers override this; the default keeps the URL as typed."""
         return (url or "").strip()
+
+    def chapter_links(self, url: str, chapter: str) -> Dict[str, str]:
+        """{chapter number: link} for the reader's chapter box, asked from the
+        site. Only for sites whose links can't be worked out from the novel's
+        own link. It must include the wanted chapter if the site has it, or any
+        chapter if utils.reading.chapter_url can take the rest from that.
+        Raises FetchError when the site can't be reached."""
+        return {}
 
     def scrape(self, url: str) -> ScraperResult:
         """Main entry point. Override in subclasses."""

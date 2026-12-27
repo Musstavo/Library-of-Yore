@@ -120,6 +120,27 @@ def _wire_show_handler(server, window):
     server.newConnection.connect(on_new_connection)
 
 
+def check_reader() -> int:
+    """Open the built-in reader without showing it and return 0 if it works.
+
+    Run by build.py as "LibraryOfYore --check-reader", because a packaged app
+    can be missing parts of the browser engine without any warning."""
+    from config import APP_DATA_DIR
+    try:
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtWidgets import QApplication
+        QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+        app = QApplication(sys.argv)
+        from ui.reader_window import self_check
+        self_check(app)
+        import adblock  # noqa: F401
+        import ui.listener  # noqa: F401
+        return 0
+    except Exception:
+        (APP_DATA_DIR / "reader_check.txt").write_text(traceback.format_exc(), encoding="utf-8")
+        return 1
+
+
 def main():
     from PyQt6.QtWidgets import QApplication
     from PyQt6.QtCore import Qt
@@ -171,6 +192,8 @@ def main():
 
 
 if __name__ == "__main__":
+    if "--check-reader" in sys.argv[1:]:
+        sys.exit(check_reader())
     try:
         sys.exit(main())
     except Exception:

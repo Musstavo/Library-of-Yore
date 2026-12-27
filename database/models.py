@@ -225,6 +225,10 @@ def apply_scrape_result(novel: Novel, result) -> bool:
     chapter, last_read or a Dropped/Planned status. Returns True if anything
     you'd see changed."""
     changed = False
+    from utils import matching   # imported here: matching reads this module's novels
+    if result.title and matching.is_site_name(novel.title, novel.source_url):
+        novel.title = result.title      # repairs a wrong name, never one you chose
+        changed = True
     latest = ch.parse_chapter(result.latest_chapter)
     if latest is not None and latest != novel.latest_chapter:
         novel.latest_chapter = latest
@@ -517,8 +521,8 @@ class NovelRepository:
                 "Author": n.author,
                 "Status": n.status,
                 "Type": n.content_type.title(),
-                "Current Chapter": n.current_chapter if n.current_chapter is not None else "Not started",
-                "Latest Chapter": n.latest_chapter or "",
+                "Current Chapter": ch.display(n.current_chapter, empty="Not started"),
+                "Latest Chapter": ch.display(n.latest_chapter, empty=""),
                 "Chapters Behind": "" if n.progress.behind is None else n.progress.behind,
                 "Locked Behind": n.progress.locked_behind or "",
                 "% Complete": n.percent_complete,

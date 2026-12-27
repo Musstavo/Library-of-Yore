@@ -9,6 +9,7 @@ from PyQt6.QtGui import QFont, QColor, QFontMetrics
 from database.models import Novel
 from utils.helpers import bytes_to_pixmap
 from ui import theme
+from utils import chapters as ch
 
 
 class NovelCard(QFrame):
@@ -206,6 +207,10 @@ class NovelCard(QFrame):
         font.setWeight(QFont.Weight.DemiBold)
         fm = QFontMetrics(font)
         available = self.INNER_WIDTH - self.status_label.sizeHint().width() - 10
+        if current.startswith(ch.BOOK_KINDS) or latest.startswith(ch.BOOK_KINDS):
+            # "Book 3 Ch. 17" says "Ch." itself
+            options = ([f"{current} / {latest}"] if latest else []) + [current]
+            return next((t for t in options if fm.horizontalAdvance(t) <= available), current)
         options = [f"Ch {current} / {latest}", f"{current} / {latest}", f"Ch {current}", current] \
             if latest else [f"Ch {current}", current]
         for text in options:
@@ -218,8 +223,8 @@ class NovelCard(QFrame):
         self.novel (chapter numbers are strings such as "12" or "2.5")."""
         n = self.novel
         p = n.progress
-        current = n.current_chapter if n.current_chapter is not None else "–"
-        latest = n.latest_chapter
+        current = ch.display(n.current_chapter)
+        latest = ch.display(n.latest_chapter, empty="")
         self.chapter_label.setText(self._fit_chapter_text(current, latest))
         self.progress.setValue(int(p.percent))
 
@@ -233,7 +238,7 @@ class NovelCard(QFrame):
             state = "Latest chapter unknown"
         if p.locked_behind:
             state += f", {p.locked_behind} locked"
-        tip = f"{n.title}\nChapter {current}" + (f" of {latest}" if latest else "") + f"\n{state}"
+        tip = f"{n.title}\n{ch.named(n.current_chapter, 'Chapter')}" + (f" of {latest}" if latest else "") + f"\n{state}"
         if p.mode == "list":
             tip += f"\n{p.total} chapters listed on the site"
         self.setToolTip(tip)
@@ -244,8 +249,8 @@ class NovelCard(QFrame):
         at_latest = p.up_to_date and n.latest_chapter is not None
         self.plus_btn.setEnabled(not at_latest)
         self.plus_btn.setToolTip(
-            f"Up to date with the latest chapter ({n.latest_chapter})" if at_latest
-            else f"Mark chapter {p.next_chapter} as read")
+            f"Up to date with the latest chapter ({latest})" if at_latest
+            else f"Mark {ch.named(p.next_chapter)} as read")
         color = theme.SUCCESS if p.up_to_date else theme.TEXT_SECONDARY
         self.chapter_label.setStyleSheet(f"color: {color}; font-size: 11px; font-weight: 600; background: transparent;")
 

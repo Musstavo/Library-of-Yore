@@ -220,6 +220,58 @@ const DETECTORS = {
       sourceUrl: `${location.origin}/${older ? "manga" : "title"}/${series}`,
     };
   },
+
+  /** mvlempyr.io
+   *  Chapter URL:  /chapter/{novel code}-{N}
+   *  Novel URL:    /novel/{novel-slug}
+   *  The chapter URL doesn't name the novel, so the app gets the novel's own
+   *  link, from the button on the page, to find it by.
+   */
+  "mvlempyr.io": () => {
+    const m = location.pathname.match(/^\/chapter\/(\d+)-(\d+)\/?$/i);
+    if (!m) return null;
+    // "{novel} | Chapter: 12 | MVLEMPYR". The page's first h1 is the site's logo.
+    const novelTitle =
+      document.title.split(/\s*\|\s*(?:chapter\b|mvlempyr\b)/i)[0].trim() ||
+      document.querySelector("h1.NovelName")?.textContent?.trim() || "";
+    const link = document.querySelector("#novel-link")?.getAttribute("href") || "";
+    const slug = /\/novel\/([^/?#]+)/i.exec(link)?.[1];
+    if (!slug) return { novelTitle, chapter: m[2], ambiguous: false, slug: m[1] };
+    const sourceUrl = `${location.origin}/novel/${slug}`;
+    return { novelTitle, chapter: m[2], ambiguous: false, slug, sourceUrl, url: sourceUrl };
+  },
+
+  /** novelhall.com
+   *  Chapter URL:  /{novel-slug}-{id}/{chapter id}.html  (not the chapter number)
+   *  Novel URL:    /{novel-slug}-{id}/
+   *  The number starts the page title: "Chapter 497 - {novel} - Novelhall",
+   *  "12 The Last Guest - {novel} - Novelhall", "C12 - ..." or "Chapter - 12 ...".
+   *  "Book 3, Chapter 17" and "Volume 3 {title} (17)" become one large number
+   *  (see book_chapter in utils/chapters.py); the popup shows "Book 3 Ch. 17".
+   *  label_number in scrapers/novelhall.py reads it the same way.
+   */
+  "novelhall.com": () => {
+    const m = location.pathname.match(/^\/([^/]+-\d+)\/\d+\.html$/i);
+    if (!m) return null;
+    const book = /^[\s\u200b-\u200d]*(?:chapter\s+)?(book|vol)(?:ume|\.)?\s*(\d+)(?:[\s,:.\-]*ch(?:apter|\.)?\s*(\d+(?:\.\d+)?)|[^()\d]*\((\d+)\))/i
+      .exec(document.title);
+    const n = /^[\s\u200b-\u200d]*(?:(?:ch[ap]{2}te[rt]s?|chap|ch|c)[\s\u200b-\u200d]*[.:]?\s*(?:-\s+|no\.?\s*|the\s+)?)?[\s\u200b-\u200d]*(\d+(?:\.\d+)?)(?![\d.]*\d)/i
+      .exec(document.title);
+    let chapter = n?.[1];
+    if (book) {
+      const [whole, part] = (book[3] || book[4]).split(".");
+      const kind = book[1].toLowerCase() === "book" ? 1 : 2;
+      chapter = Number(book[2]) >= 1 && Number(book[2]) < 1e4 && Number(whole) < 1e5
+        ? String(kind * 1e9 + Number(book[2]) * 1e5 + Number(whole)) + (part ? "." + part : "")
+        : null;
+    }
+    if (!chapter) return null;
+    const novelTitle =
+      document.querySelector(`a[href$="/${m[1]}/"]`)?.textContent?.trim() ||
+      document.title.split(" - ").slice(-2, -1)[0]?.trim() ||
+      m[1].replace(/-/g, " ");
+    return { novelTitle, chapter, ambiguous: false, slug: m[1], sourceUrl: `${location.origin}/${m[1]}/` };
+  },
 };
 
 // Series (novel) pages, for "Add to Library" (since 2.4.0)
@@ -261,10 +313,16 @@ const SERIES_DETECTORS = {
       contentType: "manga",
     };
   },
+  "mvlempyr.io": () => _seriesByPath(/^\/novel\/([^/]+)\/?$/i, "novel"),
+  "novelhall.com": () => {
+    const m = location.pathname.match(/^\/([^/]+-\d+)\/(?:chapters\/\d+\/?)?$/i);
+    if (!m) return null;
+    return { novelTitle: _seriesTitle(m[1]), sourceUrl: `${location.origin}/${m[1]}/`, contentType: "novel" };
+  },
 };
 
 // Site names that page titles end with ("Shadow Slave - Novel Fire")
-const _SITE_SUFFIX = /\s*[-|\u2013:]\s*(?:novel\s*fire|novel\s*phoenix|free\s*web\s*novel|wuxiaworld|flame\s*comics|mangafire)\b.*$/i;
+const _SITE_SUFFIX = /\s*[-|\u2013:]\s*(?:novel\s*fire|novel\s*phoenix|free\s*web\s*novel|wuxiaworld|flame\s*comics|mangafire|mvlempyr|novelhall)\b.*$/i;
 
 function _cleanSeriesTitle(t) {
   return (t || "")
@@ -276,7 +334,7 @@ function _cleanSeriesTitle(t) {
 }
 
 function _seriesTitle(slug) {
-  const usable = (t) => (t && !/^(?:mangafire|read manga|novel fire)$/i.test(t) ? t : "");
+  const usable = (t) => (t && !/^(?:mangafire|read manga|novel fire|mvlempyr|novelhall)$/i.test(t) ? t : "");
   return (
     usable(_cleanSeriesTitle(document.querySelector("h1")?.textContent)) ||
     usable(_cleanSeriesTitle(_ogTitle())) ||
@@ -381,7 +439,7 @@ function report() {
       type: "CHAPTER_DETECTED",
       payload: {
         ...info,
-        url: location.href,
+        url: info.url || location.href,
         hostname: _hostname(),
         detectedAt: Date.now(),
       },

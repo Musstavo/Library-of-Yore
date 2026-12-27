@@ -1,5 +1,6 @@
 """Main application window for LibraryOfYore."""
 import os
+import sys
 import webbrowser
 from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
@@ -19,6 +20,7 @@ from ui.add_novel_dialog import AddNovelDialog
 from ui.import_dialog import ImportPreviewDialog, EnrichWorker
 from ui.novel_card import NovelCard
 from ui import theme
+from utils import chapters as ch
 from config import STATUSES, EXPORTS_DIR, APP_VERSION, load_config, save_config, get_asset_path
 from utils.helpers import bytes_to_pixmap
 from utils import exporting, importing, updates
@@ -108,6 +110,20 @@ class NovelRefreshWorker(QThread):
             except Exception:
                 pass  # Non-fatal — skip silently and move to next novel
         return updated
+
+
+def reader_problem(error: Exception) -> str:
+    """What to tell the user when the built-in reader can't be opened."""
+    if not isinstance(error, ImportError):
+        text = "The built-in reader couldn't start. Everything else in the app still works."
+    elif getattr(sys, "frozen", False):
+        # The build checks for the reader, so this is a home-made build
+        text = ("This copy of the app was built without the reader. Download the latest version from:\n\n"
+                "https://github.com/NurAbir/Library-of-Yore/releases/latest")
+    else:
+        text = ("The built-in reader needs an extra package. Install it with:\n\n"
+                "pip install PyQt6-WebEngine")
+    return f"{text}\n\nDetails: {error}"
 
 
 class MainWindow(QMainWindow):
@@ -605,22 +621,26 @@ class MainWindow(QMainWindow):
         novel = self.repo.get_by_id(novel_id)
         if not novel or not novel.source_url:
             return
-        if self.reader_window is None:
+        is_new = self.reader_window is None
+        if is_new:
             try:
                 # Imported here: loading the browser engine is slow
                 from ui.reader_window import ReaderWindow
-            except ImportError as e:
-                QMessageBox.information(
-                    self, "Reader Not Installed",
-                    "The built-in reader needs an extra package. Install it with:\n\n"
-                    f"pip install PyQt6-WebEngine\n\nDetails: {e}"
-                )
+                reader = ReaderWindow(self.repo)
+            except Exception as e:
+                QMessageBox.information(self, "Reader Not Available", reader_problem(e))
                 return
-            self.reader_window = ReaderWindow(self.repo)
+            self.reader_window = reader
             self.reader_window.progress_changed.connect(self._on_reader_progress)
             self.reader_window.destroyed.connect(self._on_reader_closed)
         self.reader_window.open_novel(novel)
-        self.reader_window.show()
+        if is_new:
+            self.reader_window.showFullScreen()
+        else:
+            # Leaves it as you set it: full screen, maximized or a window
+            self.reader_window.setWindowState(
+                self.reader_window.windowState() & ~Qt.WindowState.WindowMinimized)
+            self.reader_window.show()
         self.reader_window.raise_()
         self.reader_window.activateWindow()
 
@@ -630,7 +650,7 @@ class MainWindow(QMainWindow):
     def _on_reader_progress(self, novel_id: str, chapter: str):
         novel = self._update_card(novel_id)
         if novel:
-            self.statusbar.showMessage(f"Reading '{novel.title}', chapter {chapter}", 3000)
+            self.statusbar.showMessage(f"Reading '{novel.title}', {ch.named(chapter)}", 3000)
 
     def _update_card(self, novel_id: str):
         """Re-read one novel and refresh its card in place."""
@@ -643,7 +663,7 @@ class MainWindow(QMainWindow):
     def _on_extension_chapter_update(self, novel_id: str, chapter: str):
         """Slot called (on the main thread) when the browser extension updates progress."""
         self._update_card(novel_id)
-        self.statusbar.showMessage(f"Extension updated chapter -> {chapter}", 3000)
+        self.statusbar.showMessage(f"Extension updated chapter -> {ch.display(chapter)}", 3000)
 
     def _on_chapter_plus(self, novel_id: str):
         novel = self.repo.get_by_id(novel_id)
@@ -658,7 +678,7 @@ class MainWindow(QMainWindow):
             # extension does
             self.repo.update_chapter_progress(novel_id, next_chapter, increment_read=True)
             self._update_card(novel_id)
-            self.statusbar.showMessage(f"Updated '{novel.title}' to chapter {next_chapter}", 3000)
+            self.statusbar.showMessage(f"Updated '{novel.title}' to {ch.named(next_chapter)}", 3000)
 
     def _start_site_refresh(self, manual: bool = False):
         """Re-scrape every novel saved from a supported site to pull in the
@@ -676,7 +696,8 @@ class MainWindow(QMainWindow):
         from scrapers import get_scraper_for_url
         all_novels = self.repo.get_all()
         # Every novel saved from a supported site (since v2.2.0 that's all of
-        # them: Novelfire, NovelPhoenix, Wuxiaworld, FreeWebNovel, Flame, MangaFire).
+        # them: Novelfire, NovelPhoenix, Wuxiaworld, FreeWebNovel, Flame, MangaFire,
+        # MVLEMPYR, NovelHall).
         novelfire_novels = [
             n for n in all_novels
             if n.source_url and get_scraper_for_url(n.source_url) is not None
@@ -985,7 +1006,7 @@ class MainWindow(QMainWindow):
             f"<h2>Library of Yore v{APP_VERSION}</h2>"
             "<p>A desktop bookmark tracker for web novels.</p>"
             "<p>Supports: Novelfire, NovelPhoenix, Wuxiaworld, FreeWebNovel, "
-            "Flame Comics (novels and manga), MangaFire (manga)</p>"
+            "Flame Comics (novels and manga), MangaFire (manga), MVLEMPYR, NovelHall</p>"
             "<p>Built with Python and PyQt6. Stored locally — no database server required.</p>"
             f"<p><b>Browser Extension API:</b> localhost:{api_server.PORT}</p>"
         )

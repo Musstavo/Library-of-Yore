@@ -453,9 +453,9 @@ def build_plan(import_file: ImportFile, novels) -> List[PlanItem]:
         elif dup.kind == "link":
             existing = dup.novel
             if ch.is_newer(row.current_chapter, existing.current_chapter):
-                before = existing.current_chapter or "not started"
+                before = ch.display(existing.current_chapter, empty="not started")
                 plan.append(PlanItem(row, ACTION_UPDATE, existing,
-                                     f"Already in library; progress {before} \u2192 {row.current_chapter}", True))
+                                     f"Already in library; progress {before} \u2192 {ch.display(row.current_chapter)}", True))
             else:
                 plan.append(PlanItem(row, ACTION_SKIP, existing, "Already in library", False))
         else:
