@@ -252,6 +252,7 @@ It copies the app to `~/.local/bin` and adds a menu entry with an icon, without 
 - **Sites that block plain requests** need Google Chrome or Microsoft Edge installed. When running from source, `playwright install chromium` works too.
 - **System tray:** if your desktop has no tray, closing the window quits the app. **Start with Windows** isn't shown on Linux.
 - **On X11**, Qt needs the `libxcb-cursor` library (`libxcb-cursor0` on Debian/Ubuntu, `xcb-util-cursor` on Arch).
+- **Listen** needs Qt's sound libraries, which most desktops have (`libva2 libva-drm2 libpulse0` on Debian/Ubuntu, `libva libpulse` on Arch).
 - A build only runs on systems with the same or a newer glibc than the one it was built on.
 
 ### Creating a Windows Installer (optional)
