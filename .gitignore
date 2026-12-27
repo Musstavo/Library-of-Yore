@@ -20,6 +20,11 @@ wheels/
 .installed.cfg
 *.egg
 
+# Build scripts
+.build_env/
+installer/
+release/
+
 # PyInstaller
 *.spec
 *.manifest

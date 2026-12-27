@@ -6,7 +6,7 @@ from pathlib import Path
 
 APP_NAME = "LibraryOfYore"
 DISPLAY_NAME = "Library of Yore"
-APP_VERSION = "2.4.0"
+APP_VERSION = "3.1.0"
 
 # Paths
 
@@ -101,7 +101,7 @@ def load_config():
         "close_to_tray": True,
         # Built-in reader
         "reader_mode": True,
-        "reader_block_ads": True,
+        "reader_block_ads": False,
         "reader_font_size": 20,
         "reader_width": 760,
         "reader_theme": "Night",

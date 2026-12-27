@@ -14,6 +14,7 @@ from PyQt6.QtCore import QRegularExpression
 
 from database.models import Novel, NovelRepository, CONTENT_TYPES, TYPE_AWARE_SOURCES
 from utils import chapters as ch
+from utils.matching import is_site_name
 from scrapers import get_scraper_for_url
 from utils.helpers import download_image, bytes_to_pixmap
 from config import STATUSES, get_asset_path
@@ -252,7 +253,9 @@ class AddNovelDialog(QDialog):
 
         # Chapter numbers can be decimals (2.5, 0.01). Left empty, Current
         # means "not started", which is different from chapter 0.
-        chapter_validator = QRegularExpressionValidator(QRegularExpression(r"^\d{0,7}(\.\d{0,3})?$"))
+        chapter_validator = QRegularExpressionValidator(QRegularExpression(
+            r"^(\d{0,7}(\.\d{0,3})?|(book|volume|vol\.?)\s+\d{1,4}[\s,]+(chapter|ch)\.?\s*\d{1,5}(\.\d{0,3})?)$",
+            QRegularExpression.PatternOption.CaseInsensitiveOption))
 
         self.current_chapter_input = QLineEdit()
         self.current_chapter_input.setValidator(chapter_validator)
@@ -377,11 +380,18 @@ class AddNovelDialog(QDialog):
         # Global style — shared with the main window / setup wizard
         self.setStyleSheet(theme.dialog_stylesheet())
 
+    @staticmethod
+    def _show_chapter(box, chapter):
+        """A chapter in its box, which is wider for "Volume 12 Ch. 345"."""
+        box.setMaximumWidth(150 if ch.split_book(chapter) else 110)
+        box.setText(ch.display(chapter, empty=""))
+        box.setCursorPosition(0)
+
     def _update_chapter_list_label(self):
         chapters = ch.decode_ranges(self.chapter_list)
         if chapters:
             locked = len(ch.decode_ranges(self.locked_list))
-            text = f"Site chapter list: {len(chapters)} chapters ({chapters[0]} to {chapters[-1]})"
+            text = f"Site chapter list: {len(chapters)} chapters ({ch.display(chapters[0])} to {ch.display(chapters[-1])})"
             if locked:
                 text += f", {locked} locked"
             text += ". +1 follows this list, including decimals and gaps."
@@ -426,14 +436,15 @@ class AddNovelDialog(QDialog):
             QMessageBox.warning(self, "Scrape Failed", result.error_message or "Unknown error")
             return
 
-        if result.title and not self.title_input.text():
+        if result.title and (not self.title_input.text()
+                             or is_site_name(self.title_input.text(), self.url_input.text())):
             self.title_input.setText(result.title)
         if result.author and not self.author_input.text():
             self.author_input.setText(result.author)
         if result.synopsis and not self.synopsis_input.toPlainText():
             self.synopsis_input.setPlainText(result.synopsis)
         if result.latest_chapter:
-            self.latest_chapter_input.setText(result.latest_chapter)
+            self._show_chapter(self.latest_chapter_input, result.latest_chapter)
         if result.chapter_list:
             self.chapter_list = ch.encode_ranges(result.chapter_list)
             self.locked_list = ch.encode_ranges(result.locked_list)
@@ -471,7 +482,7 @@ class AddNovelDialog(QDialog):
         if result.author:
             parts.append(result.author)
         if result.latest_chapter:
-            parts.append("latest ch " + result.latest_chapter)
+            parts.append("latest: " + ch.named(result.latest_chapter))
         status_text = ", ".join(parts) if parts else "Metadata fetched"
         status_text += self._missing_details_note(result, cover_bytes)
         self.fetch_status_label.setText(status_text)
@@ -574,8 +585,8 @@ class AddNovelDialog(QDialog):
         self.title_input.setText(self.novel.title)
         self.author_input.setText(self.novel.author)
         self.url_input.setText(self.novel.source_url)
-        self.current_chapter_input.setText(self.novel.current_chapter or "")
-        self.latest_chapter_input.setText(self.novel.latest_chapter or "")
+        self._show_chapter(self.current_chapter_input, self.novel.current_chapter)
+        self._show_chapter(self.latest_chapter_input, self.novel.latest_chapter)
         idx = self.type_combo.findText(self.novel.content_type.title())
         if idx >= 0:
             self.type_combo.setCurrentIndex(idx)
@@ -606,8 +617,8 @@ class AddNovelDialog(QDialog):
             author=self.author_input.text().strip(),
             source_url=source_url,
             source_name=scraper.SOURCE_NAME if scraper else "manual",
-            current_chapter=ch.parse_chapter(self.current_chapter_input.text()),
-            latest_chapter=ch.parse_chapter(self.latest_chapter_input.text()),
+            current_chapter=ch.parse_typed(self.current_chapter_input.text()),
+            latest_chapter=ch.parse_typed(self.latest_chapter_input.text()),
             chapter_list=self.chapter_list,
             locked_list=self.locked_list,
             content_type=self.type_combo.currentText().lower(),
@@ -644,6 +655,14 @@ class AddNovelDialog(QDialog):
         if not title:
             QMessageBox.warning(self, "Validation Error", "Title is required.")
             return
+        for box in (self.current_chapter_input, self.latest_chapter_input):
+            # Half a chapter ("Book 3") must not be saved as "not started"
+            if box.text().strip() and ch.parse_typed(box.text()) is None:
+                QMessageBox.warning(self, "Validation Error",
+                                    f"\u201c{box.text()}\u201d isn't a chapter. Type a number such as 12 or 2.5, "
+                                    "or Book 3 Ch. 17 for a novel that is numbered per book.")
+                box.setFocus()
+                return
         if self.scraped_site_status:
             form["site_status"] = self.scraped_site_status
 

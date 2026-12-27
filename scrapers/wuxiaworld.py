@@ -162,6 +162,23 @@ def chapter_data(item: dict):
     return (chapters.parse_chapter(latest) if latest is not None else None), [], locked_simple
 
 
+def known_chapter_links(item: dict, page_url: str) -> dict:
+    """{number: link} of the first and the latest chapter. The others differ
+    only in their number, so utils.reading.chapter_url works them out from
+    these. Nothing if the two don't follow the same pattern."""
+    info = item.get("chapterInfo") or {}
+    links, patterns = {}, set()
+    for name in ("firstChapter", "latestChapter"):
+        entry = info.get(name) or {}
+        number = _number(entry.get("number"))
+        slug = str(entry.get("slug") or "")
+        if number is None or not re.fullmatch(r"[a-z0-9-]*chapter-\d+", slug, re.IGNORECASE):
+            continue
+        links[chapters.parse_chapter(number)] = page_url + "/" + slug
+        patterns.add(re.sub(r"\d+$", "", re.sub(r"book-\d+-", "book-", slug)))
+    return links if len(patterns) == 1 else {}
+
+
 class WuxiaworldScraper(BaseScraper):
     """Scraper for https://www.wuxiaworld.com"""
 
@@ -175,6 +192,11 @@ class WuxiaworldScraper(BaseScraper):
 
     def canonical_page_url(self, url: str) -> str:
         return self.canonical_url(url)
+
+    def chapter_links(self, url: str, chapter: str) -> dict:
+        page_url = self.canonical_url(url)
+        item = novel_item(extract_state(fetch_html(page_url, must_contain=_STATE_MARKER)))
+        return known_chapter_links(item, page_url) if item else {}
 
     def scrape(self, url: str) -> ScraperResult:
         result = ScraperResult(source_name=self.SOURCE_NAME)

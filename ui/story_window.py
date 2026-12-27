@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ui import theme
+from utils import chapters as ch
 from utils import listening, story
 
 TRY_CHAPTERS = 10
@@ -502,7 +503,7 @@ class StoryWindow(QWidget):
 
 
 def _link(chapter: str) -> str:
-    return f'<a href="chapter:{chapter}">Ch. {chapter}</a>'
+    return f'<a href="chapter:{chapter}">{ch.named(chapter, "Ch.")}</a>'
 
 
 def _passages(mentions: list, names: list) -> str:

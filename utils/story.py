@@ -72,6 +72,8 @@ def chapters_read(novel) -> List[str]:
     if current is None:
         return []
     listed = ch.decode_ranges(novel.chapter_list)
+    if not listed and ch.split_book(current) is not None:
+        return []   # numbered per book, so there's no counting up to it
     if not listed:
         listed = []
         for number in range(1, int(ch.key(current)) + 1):

@@ -1,6 +1,6 @@
 # Library of Yore — User Manual
 
-**Version 2.4.0**
+**Version 3.1.0**
 
 A complete guide to installing, using, and troubleshooting Library of Yore, your personal desktop tracker for web novels and manga.
 
@@ -36,7 +36,7 @@ A complete guide to installing, using, and troubleshooting Library of Yore, your
 |-----------|---------|
 | **OS** | Windows 10 or Windows 11 (64-bit) |
 | **RAM** | 4 GB (8 GB recommended) |
-| **Storage** | 200 MB for the app + space for cover images |
+| **Storage** | 1 GB for the app + space for cover images |
 | **Internet** | Required for scraping metadata and downloading covers |
 | **Database** | None — your library is stored locally in a JSON file, no separate install |
 | **Browser** | Chrome, Edge, Brave, or Firefox (for the browser extension) |
@@ -77,7 +77,7 @@ The portable version is a **single `.exe` file** — no installer, no admin righ
 2. Place it anywhere (Desktop, a USB drive, a folder of your choice)
 3. Double-click to run
 
-> **First launch note:** The first time you open the portable exe it takes 3–5 seconds to unpack itself. Every launch after that is faster.
+> **Start-up note:** The portable exe is about 250 MB, because the built-in reader is included, and it unpacks itself every time you open it. That takes a few seconds or more, depending on your disk. The installed version (Option B) starts faster.
 
 If the app crashes silently on startup, look for a file called `crash_log.txt` in the same folder as the `.exe`. It contains the full error message.
 
@@ -132,7 +132,7 @@ This is the fastest way to add a novel with full metadata.
    - Genres
    - Status (Ongoing / Completed / Hiatus)
 5. A green confirmation line appears below the URL field — no pop-up dialog
-6. Enter your **Current Chapter**, the last chapter you read (decimals such as `2.5` are fine). Leave it empty if you haven't started: that's different from chapter 0
+6. Enter your **Current Chapter**, the last chapter you read (decimals such as `2.5` are fine; for a novel numbered per book, type `Book 3 Ch. 17`). Leave it empty if you haven't started: that's different from chapter 0
 7. Adjust any fields if needed
 8. Click **Save Novel**
 
@@ -144,9 +144,15 @@ This is the fastest way to add a novel with full metadata.
 | NovelPhoenix | `https://novelphoenix.com/novel/shadow-slave` |
 | Wuxiaworld | `https://www.wuxiaworld.com/novel/renegade-immortal` |
 | FreeWebNovel | `https://freewebnovel.com/novel/lord-of-the-mysteries` |
+| MVLEMPYR | `https://www.mvlempyr.io/novel/my-immortal-cultivation-game-life` |
+| NovelHall | `https://www.novelhall.com/Martial-Master-16537/` |
 | Flame Comics (novel) | `https://flamecomics.xyz/novel/8` |
 | Flame Comics (manga) | `https://flamecomics.xyz/series/2` |
 | MangaFire (manga) | `https://mangafire.to/title/zl363-lagg` |
+
+> **MVLEMPYR:** use the link of the novel's own page (`/novel/...`). Its chapter links don't say which novel they belong to.
+>
+> **NovelHall:** the full chapter list is read, 500 chapters to a page, so adding a very long novel can take some seconds. A few novels start again at chapter 1 in each book or volume. There every chapter is shown with its book, such as **Book 3 Ch. 17** or **Volume 4 Ch. 83**, on the cards, in the reader, in the extension and in exports. You can type them the same way, or shorter: `b3 17`, `v4 83`.
 
 > **Flame Comics:** pasting a chapter link (e.g. `https://flamecomics.xyz/novel/8/f48067c3fe28e0a0`) works too; it's turned into the title's main page. Flame hosts some titles as both a novel and a manhwa: add each as its own entry. Manga are tracked for progress only; pages aren't downloaded.
 
@@ -270,7 +276,7 @@ To delete a novel: right-click its card -> **Delete**. This also removes its cov
 - Otherwise it goes to the next whole chapter (45.5 -> 46), and from Not started to chapter 1. It never goes past the latest chapter the site lists: on 7.1 with 7.2 out, +1 records 7.2
 - When you're already at the site's latest chapter, +1 is greyed out (Edit still lets you type any chapter)
 
-**Precise:** Open the novel -> change the **Current Chapter** number -> Save. Decimals are allowed; clear the field to mark the novel as not started.
+**Precise:** Open the novel -> change the **Current Chapter** number -> Save. Decimals are allowed, and `Book 3 Ch. 17` for a novel numbered per book; clear the field to mark the novel as not started.
 
 **Automatic (browser extension):** If you have the browser extension installed, your chapter updates as you read in the browser — see [Section 10](#10-browser-extension).
 
@@ -296,16 +302,19 @@ Other edits and the startup auto-refresh don't change either value, so sorting b
 
 ### Reading in the App
 
-Click **Read** on a novel's card to open the chapter you're on. The reader loads the chapter's page from the site and shows only its text.
+Click **Read** on a novel's card to open the chapter you're on. The reader is part of the app, so there is nothing extra to install. It loads the chapter's page from the site and shows only its text.
 
-- **Previous / Next** (`Alt+Left` / `Alt+Right`) change chapter.
+- **Full screen:** the reader always opens in full screen. `F11`, `Esc` or **Exit full screen** at the bottom makes it an ordinary window, and **Close** closes it.
+- **Previous / Next** (`Alt+Left` / `Alt+Right`) change chapter. While you read, the next chapter is loaded in the background, so **Next** opens it at once. It counts as read only when you go there. (If you are signed in to the site inside the reader, the site itself may note that the next chapter was opened.) With Reader mode off, nothing is loaded ahead.
+- **Chapter number:** the box between Previous and Next shows the chapter that's open. Type another number and press `Enter` to go there; `Ctrl+G` puts the cursor in the box, and `Esc` cancels. If the novel has no such chapter, the bottom of the window says which chapters it has. In a novel numbered per book, type `Book 3 Ch. 17` or just `b3 17`.
+- **Back to chapter N** appears at the bottom after you go to a chapter this way, and takes you back to where you were. Typing the number of the chapter you came from does the same.
 - **A− / A+** (`Ctrl+-` / `Ctrl+=`) and **Narrower / Wider** change the text, and **Reset** goes back to the normal size and width. **Theme** has seven color themes, and **More > Scrolling** sets how long the page glides. Your choices are remembered.
 - **Reader mode** off shows the site's own page. The reader also does this by itself when it finds no chapter text, for example on the novel's own page, or on a check that asks you to confirm you're human.
-- **More > Block ads** uses the EasyList filter list, which is downloaded the first time you open the reader and renewed once a week.
-- **Progress:** going on to the next chapter updates your progress. Opening any other chapter doesn't, so you can look ahead or back without losing your place. **Set progress** saves the chapter that's open.
+- **More > Block ads** is off by default, since ads pay for the sites. It matters when you look at a site's own page: Reader mode shows only the chapter's text either way. Turned on, it uses the EasyList filter list, which is downloaded then and renewed once a week.
+- **Progress:** going on to the next chapter updates your progress, also when you type its number. Opening any other chapter doesn't, so you can look ahead or back without losing your place. **Set as my progress**, at the bottom of the window next to the chapter number, saves the chapter that's open.
 - When you come back to a novel, the reader continues where you stopped.
 
-On Novelfire, NovelPhoenix and FreeWebNovel the reader can open any chapter directly. On Wuxiaworld and Flame Comics it opens the novel's page the first time: pick your chapter there, and the reader continues from it next time. Manga aren't supported.
+On Novelfire, NovelPhoenix and FreeWebNovel the reader opens any chapter at once. On Wuxiaworld, Flame Comics, MVLEMPYR and NovelHall it first asks the site for the chapter's link, which takes a few seconds. If the site doesn't give one, the reader opens the novel's page: pick your chapter there, and the reader continues from it next time. Manga aren't supported.
 
 The next chapter is loaded in the background while you read, so **Next** opens it at once. This doesn't change your progress until you go there.
 
@@ -317,7 +326,7 @@ The next chapter is loaded in the background while you read, so **Next** opens i
 - **Big moments**: secrets, true names, deaths, betrayals and other things you shouldn't have forgotten, in order.
 - **Characters**: what everyone did, chapter by chapter, and where their name stands in the text. You can also **right-click a paragraph** and choose **Who is…?**
 - **Listen** reads the story so far out loud with the narrator's voice, like a "previously on". The small **Listen** next to a heading starts there.
-- Click a chapter number to open that chapter. Your progress stays where it is.
+- Click a chapter number to open that chapter. Your progress stays where it is, and **Back to chapter N** returns to where you were.
 
 The notes are written once, by an AI model on your own computer, and kept in `story` in the app's data folder. This needs [Ollama](https://ollama.com) and a model, for example `ollama pull qwen3.5:9b` for a graphics card with 12 GB. Without it, chapters are still collected and you can search them for a name.
 
@@ -346,7 +355,7 @@ If it doesn't start, look at `logs/paradox.log` in the app's data folder.
 
 ## 9. Auto-Refresh
 
-Every time Library of Yore opens, and then **every 6 hours while it runs** (it can sit in the tray for days), it silently re-scrapes your **Novelfire, NovelPhoenix, Wuxiaworld, FreeWebNovel, Flame Comics and MangaFire** titles in the background to check for new chapters, status changes, or updated synopsis text. No action is required: it happens automatically. Titles the site already marks **Completed** are skipped, since they won't get new chapters.
+Every time Library of Yore opens, and then **every 6 hours while it runs** (it can sit in the tray for days), it silently re-scrapes your **Novelfire, NovelPhoenix, Wuxiaworld, FreeWebNovel, MVLEMPYR, NovelHall, Flame Comics and MangaFire** titles in the background to check for new chapters, status changes, or updated synopsis text. No action is required: it happens automatically. Titles the site already marks **Completed** are skipped, since they won't get new chapters.
 
 To check right away, use **View -> Check for New Chapters** (`Ctrl+Shift+R`). If a refresh couldn't reach a single site (typically at Windows sign-in, before the network is up), it tries again 10 minutes later, up to three times.
 
@@ -380,7 +389,7 @@ Cards that changed show the Updated badge. All changes are saved together once t
 ### Notes
 
 - Auto-refresh runs entirely in the background — the UI stays fully responsive
-- Titles from every supported site (Novelfire, NovelPhoenix, Wuxiaworld, FreeWebNovel, Flame Comics, MangaFire) are refreshed
+- Titles from every supported site (Novelfire, NovelPhoenix, Wuxiaworld, FreeWebNovel, MVLEMPYR, NovelHall, Flame Comics, MangaFire) are refreshed
 - If a site blocks plain requests (for example a Cloudflare "Just a moment..." check), the app loads the page in Microsoft Edge or Google Chrome in the background instead. Nothing opens on screen
 - If a scrape fails for an individual novel (network error, site unavailable), it is silently skipped and the rest continue
 - Novels are refreshed one at a time with a short pause between them, so a large library takes a little while to finish. When pages need the hidden browser, one browser is reused for the whole refresh instead of starting one per page
@@ -391,7 +400,7 @@ Cards that changed show the Updated badge. All changes are saved together once t
 
 The **Library of Yore Browser Extension** tracks the chapter you are reading in your browser and automatically updates your progress in the app — no clicking +1, no manual entry.
 
-It works on **Novelfire**, **NovelPhoenix**, **Wuxiaworld**, **FreeWebNovel**, **Flame Comics** (both novels and manga) and **MangaFire** (manga).
+It works on **Novelfire**, **NovelPhoenix**, **Wuxiaworld**, **FreeWebNovel**, **MVLEMPYR**, **NovelHall**, **Flame Comics** (both novels and manga) and **MangaFire** (manga).
 
 > **Download:** The extension is available in the [Releases](https://github.com/NurAbir/Library-of-Yore/releases) section on GitHub. Download `Library.of.Yore.Browser.Extension.zip` from the latest release.
 
@@ -401,7 +410,7 @@ The extension communicates with Library of Yore through a small local API server
 
 1. Reads the current page URL and the novel title
 2. Matches the URL against the novels stored in your library (same site, and the saved novel page's path must lead into the chapter's path). Only if that fails does it try the title, among novels saved from the same site
-3. Extracts the chapter number from the URL or page content (on Flame Comics, from the page title, because Flame's chapter links contain no number; on MangaFire, from the chapter shown on the page, because its reader URL ends in an internal chapter id such as `8205410`, not the chapter number). Decimal chapters such as 2.5 are kept. A number read from a URL like `chapter-2-5` could mean 2.5 or part 5 of chapter 2: the app keeps 2.5 only if the site's chapter list has it, otherwise it records chapter 2
+3. Extracts the chapter number from the URL or page content (on Flame Comics, from the page title, because Flame's chapter links contain no number; on MangaFire, from the chapter shown on the page, because its reader URL ends in an internal chapter id such as `8205410`, not the chapter number; NovelHall is read the same way). Decimal chapters such as 2.5 are kept. A number read from a URL like `chapter-2-5` could mean 2.5 or part 5 of chapter 2: the app keeps 2.5 only if the site's chapter list has it, otherwise it records chapter 2
 4. If **Auto-sync** is on (it's off by default, see the popup's Settings) and the novel was matched **by URL**, sends a progress update when the chapter is newer than what is stored. A match by title alone is shown in the popup with a note, and waits for you to press **Sync**
 5. The app updates the card immediately: chapter label and progress bar refresh in real time
 
@@ -459,7 +468,7 @@ Click the extension icon in your browser toolbar. The popup shows:
 
 ### Matching Novels
 
-For the extension to update a novel, that novel must be saved in your library with a **Source URL** that matches the site you are reading on. The extension matches by domain and URL path — for example, if you saved `https://novelfire.net/book/shadow-slave`, reading any chapter URL under that path will be recognised as the same novel. The same applies to NovelPhoenix, e.g. `https://novelphoenix.com/novel/shadow-slave`, to MangaFire, e.g. `https://mangafire.to/title/zl363-lagg` (matched by the series id, so any language's chapter of that series matches), and to Flame Comics, e.g. `https://flamecomics.xyz/series/2` for the manhwa and `https://flamecomics.xyz/novel/8` for the novel (a manhwa chapter never updates the novel entry, and vice versa).
+For the extension to update a novel, that novel must be saved in your library with a **Source URL** that matches the site you are reading on. The extension matches by domain and URL path — for example, if you saved `https://novelfire.net/book/shadow-slave`, reading any chapter URL under that path will be recognised as the same novel. The same applies to NovelPhoenix, e.g. `https://novelphoenix.com/novel/shadow-slave`, to MangaFire, e.g. `https://mangafire.to/title/zl363-lagg` (matched by the series id, so any language's chapter of that series matches), and to Flame Comics, e.g. `https://flamecomics.xyz/series/2` for the manhwa and `https://flamecomics.xyz/novel/8` for the novel (a manhwa chapter never updates the novel entry, and vice versa). On NovelHall the number at the end of the novel's link is what counts. MVLEMPYR's chapter links don't name the novel, so the extension takes the novel's link from the chapter page.
 
 If a novel is not being detected, open the Edit dialog and confirm the Source URL is set to the novel's main page on the supported site.
 
@@ -595,13 +604,13 @@ MangaFire's search only works in a real browser, so each MangaFire title takes s
 | Author | Author name |
 | Status | ongoing / completed / hiatus / dropped / planned |
 | Type | Novel / Manga |
-| Current Chapter | Your last read chapter ("Not started" if none) |
+| Current Chapter | Your last read chapter ("Not started" if none; "Book 3 Ch. 17" in a novel numbered per book) |
 | Latest Chapter | Highest chapter the site lists (blank if unknown) |
 | Chapters Behind | Chapters left to read (blank if unknown) |
 | Locked Behind | How many of those are locked on the site |
 | % Complete | Calculated completion percentage |
 | Source URL | Link to the novel page |
-| Source | novelfire / novelphoenix / wuxiaworld / freewebnovel / flamecomics / mangafire / manual |
+| Source | novelfire / novelphoenix / wuxiaworld / freewebnovel / mvlempyr / novelhall / flamecomics / mangafire / manual |
 | Last Read | ISO 8601 timestamp |
 | Date Added | When you first added it |
 | Rating | Your 0–10 rating |
@@ -639,7 +648,7 @@ Open this file in any text editor to edit manually.
 | `startup_prompt_shown` | `false` | Set to `true` once the first-run "Start with Windows?" question has been answered |
 | `run_at_startup` | `false` | Remembers your answer. The real switch is the per-user Windows `Run` key, which **File -> Start with Windows** edits |
 | `close_to_tray` | `true` | Closing the window hides the app in the system tray. `false` quits instead. **File -> Keep Running in Tray When Closed** switches it |
-| `reader_mode`, `reader_block_ads` | `true` | The reader's **Reader mode** and **Block ads** buttons |
+| `reader_mode`, `reader_block_ads` | `true`, `false` | The reader's **Reader mode** and **Block ads** buttons |
 | `reader_font_size`, `reader_width` | `20`, `760` | Text size and column width in the reader, in pixels |
 | `reader_theme` | `Night` | The reader's colors: `Night`, `Black`, `Nord`, `Forest`, `Plum`, `Sepia` or `Paper` |
 | `reader_scrolling` | `Smooth` | `Quick`, `Smooth` or `Extra smooth` |
@@ -718,25 +727,29 @@ python main.py
 
 | Command | Output |
 |---------|--------|
-| `build.bat` | `dist\LibraryOfYore.exe` — single portable file |
-| `python build.py` | Same as above |
+| `build.bat` | One click: installs the packages, then builds `dist\LibraryOfYore.exe`, the single portable file |
+| `build_release.bat` | One click: everything for a release in `release\` (portable app, installer, extension zip, `SHA256.txt`). Needs Inno Setup 6 |
+| `python build.py` | `dist\LibraryOfYore.exe`, with the packages you have installed |
+| `python build.py --release` | Same as `build_release.bat`, with the packages you have installed |
 | `python build.py --folder` | `dist\LibraryOfYore\` — folder build, faster startup |
 | `python build.py --clean` | Cleans build artifacts, then builds |
-| `build_release.bat` | Full build + Inno Setup installer |
 
 > **Single-file vs folder build:**
-> `--onefile` (default for `build.bat`) packs everything into one `.exe`. It extracts itself to a temp folder on each launch, adding ~3–5 seconds to startup. `--folder` is faster to launch but produces a folder with many files. Choose `--onefile` for distribution, `--folder` for development/debugging.
+> `--onefile` (default for `build.bat`) packs everything into one `.exe`. It extracts itself to a temp folder on each launch, which adds several seconds to startup. `--folder` is faster to launch but produces a folder with many files. Choose `--onefile` for distribution, `--folder` for development/debugging.
 
-> **Note on `--exclude-module`:** as of v1.4.0, all three build paths pass `--exclude-module numpy --exclude-module pandas --exclude-module matplotlib`. None of these are used by the app — `openpyxl` only imports numpy *optionally*, and PyInstaller has a history of bundling numpy incompletely, which can crash the built exe with `AttributeError: module 'numpy' has no attribute 'short'`. Excluding it lets openpyxl's own fallback handle the missing import cleanly.
+> **Note on `--exclude-module`:** as of v1.4.0, the build passes `--exclude-module numpy --exclude-module pandas --exclude-module matplotlib`. None of these are used by the app — `openpyxl` only imports numpy *optionally*, and PyInstaller has a history of bundling numpy incompletely, which can crash the built exe with `AttributeError: module 'numpy' has no attribute 'short'`. Excluding it lets openpyxl's own fallback handle the missing import cleanly.
+
+> **The reader is checked in every build.** The build opens the finished app once as `LibraryOfYore --check-reader` and stops with an error if the built-in reader doesn't work in it. PyInstaller itself only warns when a package such as `PyQt6-WebEngine` is missing.
 
 ### Adding a New Scraper
 
 1. Create `scrapers/mysite.py` inheriting from `BaseScraper`
 2. Implement `SOURCE_NAME`, `DOMAIN_PATTERNS`, and `scrape(url)`
 3. Register it in `scrapers/__init__.py` -> `get_scraper_for_url()`
-4. Add `--hidden-import scrapers.mysite` in **all three** build paths — `build.bat`, `build_release.bat`, and `build.py`'s `COMMON_HIDDEN_IMPORTS` list. These are maintained separately and drift easily; a scraper missing from just one still works when run from source but silently breaks in that one built `.exe`
+4. Add `scrapers.mysite` to `COMMON_HIDDEN_IMPORTS` in `build.py`. The batch files use that list too. A scraper missing from it still works when run from source but silently breaks in the built `.exe`
 5. Set `result.latest_chapter` as a chapter string (use `utils.chapters.parse_chapter`). If the site shows its full chapter list, also fill `result.chapter_list` (and `locked_list`) so progress follows the real list; see `scrapers/flamecomics.py`. For a manga site whose list can't be trusted, `scrapers/mangafire.py` shows the simpler approach (newest chapter only)
 6. If the site should also support the browser extension's live chapter tracking, add its domain to `Library of Yore Browser Extension/manifest.json` (content-script matches), a detector function in `content.js`, and the domain to `background.js`'s `novelHosts` list
+7. If the site has novels and the reader can't work out a chapter's link from its number, implement `chapter_links(url, chapter)` in the scraper and add the domain to `LOOKUP_SITES` in `utils/reading.py`
 
 ---
 
@@ -876,7 +889,7 @@ The title couldn't be matched exactly on the site. Open the entry with **Edit**,
 
 ### App Is Slow to Start
 
-This is normal for the single-file portable `.exe` on first launch — PyInstaller extracts ~30 MB to a temp folder. Subsequent launches are faster because the temp folder is cached. If you need faster startup, use the `--folder` build from source instead.
+This is normal for the single-file portable `.exe`: it holds a whole browser engine for the reader, and unpacks itself to a temporary folder every time it starts. For a faster start, use the installer (`LibraryOfYore_Setup.exe`) instead; your library stays the same.
 
 ### "Title is required" Error When Saving
 
@@ -898,6 +911,9 @@ Update to **v1.3.0** — earlier versions had Qt's `autoDefault` button behaviou
 | `Ctrl + Q` | Exit the app completely |
 | `F5` | Refresh library |
 | `Enter` (in Add/Edit dialog URL field) | Trigger Fetch Metadata |
+| `Ctrl + G` (in the reader) | Type a chapter number to go to |
+| `Alt + Left` / `Alt + Right` (in the reader) | Previous / next chapter |
+| `F11` (in the reader) | Full screen on or off; `Esc` leaves it too |
 
 ---
 
@@ -913,7 +929,7 @@ On Linux, yes: run it from source or build a standalone file, see [Linux](README
 Comfortably into the thousands — a personal reading list is tiny by JSON-file standards. Your practical limit is disk space for cover images.
 
 **Q: The exe is slow to open. Is something wrong?**
-No — this is expected on the first launch of the single-file build. PyInstaller unpacks itself to `%TEMP%`. It's faster from the second launch onward. Use `python build.py --folder` for a faster-starting folder build if you prefer.
+No, this is expected with the portable `.exe`. It unpacks itself to `%TEMP%` every time it starts. The installed version doesn't need to, so it opens faster.
 
 **Q: Does it work with manga?**
 Yes, on Flame Comics and MangaFire. On MangaFire, add a series link such as `https://mangafire.to/title/zl363-lagg`: it's saved as a **Manga** entry and the extension tracks the chapter you're reading, in any language. MangaFire's full chapter list isn't stored, so **+1** moves to the next whole chapter. On Flame Comics, add a series link such as `https://flamecomics.xyz/series/2`: it's saved as a **Manga** entry (with a MANGA tag on its card), the full chapter list is fetched, and the browser extension tracks the chapter you're reading, including when you use Flame's Previous/Next buttons. Progress is tracked; chapter pages aren't downloaded. If you follow both a novel and its manhwa (e.g. Omniscient Reader's Viewpoint), add each separately: they're kept apart and never update each other.
@@ -946,7 +962,7 @@ Yes. Export it on the site, then **Import** it here; see [Section 13](#13-import
 Yes, once a day it checks GitHub and offers the download page. Turn it off under **Help -> Check for Updates Automatically**.
 
 **Q: Which novels get auto-refreshed?**
-At startup and every 6 hours: titles from every supported site (**Novelfire**, **NovelPhoenix**, **Wuxiaworld**, **FreeWebNovel**, **Flame Comics** and **MangaFire**), except those the site marks Completed. MangaFire's own Completed status isn't read, so its titles are always re-checked.
+At startup and every 6 hours: titles from every supported site (**Novelfire**, **NovelPhoenix**, **Wuxiaworld**, **FreeWebNovel**, **MVLEMPYR**, **NovelHall**, **Flame Comics** and **MangaFire**), except those the site marks Completed. MangaFire's own Completed status isn't read, so its titles are always re-checked.
 
 **Q: Why does a Flame title show chapters as "behind" that I can't read for free?**
 Locked (paid) chapters still exist on the site, so they count as behind. The card tooltip shows how many of them are locked, e.g. "12 behind, 8 locked".
@@ -963,6 +979,8 @@ Make sure you replaced `scrapers/novelfire.py` with the v1.3.0 version and rebui
 
 **Happy Reading!**
 
-*Library of Yore v2.4.0*
+*Library of Yore v3.1.0*
+
+The built-in reader, Linux support and the **Keep Running in Tray When Closed** option were contributed by [@Musstavo](https://github.com/Musstavo).
 
 </div>

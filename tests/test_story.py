@@ -526,3 +526,8 @@ def test_setup_help_is_only_shown_without_notes(window, worker):
     worker.needs_ollama = True
     window.refresh()
     assert "isn't running" in window.status.text()
+
+
+def test_a_novel_numbered_per_book_without_a_list_has_nothing_to_count():
+    novel = types.SimpleNamespace(current_chapter="1000300017", chapter_list="")
+    assert story.chapters_read(novel) == []

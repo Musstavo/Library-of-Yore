@@ -5,17 +5,68 @@ All notable changes to Library of Yore.
 ## [Unreleased]
 
 ### Added
-- **Linux support from source** (#7): the README explains running, building and adding the app to the application menu (`tools/install_linux.sh`). CI now runs the tests and builds the app on Linux too.
-- **File -> Keep Running in Tray When Closed.** On by default, as before. Turn it off and closing the window quits the app.
-- **Built-in reader** (#8): **Read** on a novel's card opens the chapter you're on inside the app. It loads the site's own page and shows its text without the rest of the page, with previous/next buttons, text size, column width and seven color themes. Going on to the next chapter updates your progress, and the reader remembers where you stopped. Ads on the sites' pages are blocked with the EasyList filter list. Needs the new `PyQt6-WebEngine` and `adblock` packages.
+- **Listen in the reader** (#16): with [Paradox](https://github.com/NurAbir/Paradox) installed, **Listen** reads the chapter out loud with a local voice. The paragraph being read is marked and the page follows it, clicking a paragraph reads from there, and it can go on to the next chapter by itself. The narrator, the dialogue and the thoughts can each have their own voice, mix of two voices, and speed. The app starts Paradox's server when it's needed and stops it when the reader closes. Paradox isn't included: if it's missing, **Listen** shows where to download it.
 - **Story so far.** For coming back to a novel after a long time: a recap of the chapters you've finished and what each character did, never from later chapters. Right-click a paragraph to ask who someone is. A local AI model writes the notes once, through [Ollama](https://ollama.com), and they're kept in the app's data folder.
-- **Listen in the reader.** With [Paradox](https://github.com/NurAbir/Paradox) installed, **Listen** reads the chapter out loud with a local voice. The paragraph being read is marked and the page follows it, clicking a paragraph reads from there, and it can go on to the next chapter by itself. The narrator, the dialogue and the thoughts can each have their own voice, mix of two voices, and speed. The app starts Paradox's server when it's needed and stops it when the reader closes.
+
+## [3.1.0] - 2026-12-26
+
+Go to any chapter by its number in the reader, and two new sites. The built-in reader these changes build on is by [@Musstavo](https://github.com/Musstavo) ([#15](https://github.com/NurAbir/Library-of-Yore/pull/15)).
+
+### Added
+- **Go to a chapter by its number in the reader:** the box between **Previous** and **Next** shows the chapter that's open. Type a number and press `Enter` (`Ctrl+G` puts the cursor there). Going to a chapter this way doesn't change your progress, unless it's the very next one, and **Back to chapter N** takes you back to where you were. A number the novel doesn't have is answered with the chapters it does have.
+- **The reader loads the next chapter while you read**, so **Next** opens it at once. Your progress changes only when you go there.
+- **The reader opens in full screen.** `F11`, `Esc` or **Exit full screen** makes it an ordinary window.
+- **MVLEMPYR** (mvlempyr.io) and **NovelHall** (novelhall.com) (#14): adding novels, checking for new chapters, the reader and the browser extension. Both give the full chapter list.
+
+- **Novels that start again at chapter 1 in each book** (a few on NovelHall) show their chapters as **Book 3 Ch. 17** or **Volume 4 Ch. 83** everywhere: cards, Edit window, reader, extension and exports. You can type them like that, or shorter (`b3 17`).
+
+### Changed
+- **Reader: Wuxiaworld and Flame Comics novels open at your chapter the first time too.** The reader now asks the site for the chapter's link. Before, it opened the novel's page and you had to find the chapter there.
+- **A site's name is never used as a novel's name.** An entry that was saved under its site's name gets the novel's real name at the next check for new chapters, and the extension no longer matches chapters to such a name.
+- The Edit window says so when a chapter you typed can't be read, instead of saving the novel as not started.
+- The build says when it starts packing the installer, which takes a few minutes and shows nothing until it's done.
+- README and manual: the sizes of the downloads are corrected (about 250 MB for the portable app, about 170 MB for the installer).
+- Version bumped to 3.1.0 everywhere (app, extension manifest, installer, README, manual and changelog).
+
+## [3.0.0] - 2026-12-25
+
+Read your novels inside the app. The built-in reader was contributed by [@Musstavo](https://github.com/Musstavo). Thank you!
+
+### Added
+- **Built-in reader** (#8): **Read** on a novel's card opens the chapter you're on inside the app. It loads the site's own page and shows its text without the rest of the page, with previous/next buttons, text size, column width, seven color themes and smooth scrolling. Going on to the next chapter updates your progress, and the reader remembers where you stopped. For novels, not manga. By [@Musstavo](https://github.com/Musstavo) in [#15](https://github.com/NurAbir/Library-of-Yore/pull/15).
+- **Block ads** in the reader, for when you look at a site's own page (EasyList filter list). Off by default. By [@Musstavo](https://github.com/Musstavo) in [#15](https://github.com/NurAbir/Library-of-Yore/pull/15).
+- **The reader is part of both downloads**, the portable `.exe` and the installer, so there is nothing extra to install. Both are larger because of it: they now contain a browser engine.
+- **One-click release build:** `build_release.bat` installs the packages and puts the portable app, the installer, the extension's zip and their SHA-256 checksums in `release\`. `build.bat` makes only the portable app.
+
+### Fixed
+- **Reader: clicking Read on a chapter that is already open** no longer loses the chapter number and your place, or makes the next chapter open partway down.
+- **Reader: a page that failed to load can be opened again** with **Read**, and a page that reloads by itself (after a check that you're human, for example) is picked up.
+- **Reader: the chapter number and Set as my progress are always visible.** They moved to the bottom of the window, because the toolbar hid them when it was too narrow.
+- **Reader: turning Block ads on or off keeps your place** in the chapter, and **Read** brings back a minimized reader.
+- **A build without the reader is no longer possible by accident.** PyInstaller only warned when a package was missing, and the finished app then said the reader wasn't installed. Every build is now opened once to check that its reader works.
+
+### Changed
+- `build.bat` and `build_release.bat` now run `build.py`, so there is one list of modules to maintain instead of three. They install the packages into `.build_env` and leave your own Python alone.
+- Version bumped to 3.0.0 everywhere (app, extension manifest, installer, README, manual and changelog).
+
+## [2.5.0] - 2026-12-24
+
+Linux support, and a choice of what closing the window does. Both were contributed by [@Musstavo](https://github.com/Musstavo). Thank you!
+
+### Added
+- **Linux support from source** (#7): the README explains running, building and adding the app to the application menu (`tools/install_linux.sh`). CI now runs the tests and builds the app on Linux too. By [@Musstavo](https://github.com/Musstavo) in [#11](https://github.com/NurAbir/Library-of-Yore/pull/11).
+- **File -> Keep Running in Tray When Closed.** On by default, as before. Turn it off and closing the window quits the app. By [@Musstavo](https://github.com/Musstavo) in [#13](https://github.com/NurAbir/Library-of-Yore/pull/13).
 
 ### Fixed
 - **Linux: the library is kept in `~/.local/share/LibraryOfYore`** instead of a Windows-style `~/AppData/Local` folder. A library already in the old folder stays in use.
 - **Linux: the packaged app no longer passes its own libraries on to the web browser**, which could stop links or the browser fallback from opening.
 - **Linux: "Start with Windows" is hidden**, since it could never be turned on there.
-- `build.py` reports the right file name on Linux.
+- **Linux: `build.py` reports the right file name.**
+
+All of these Linux fixes are by [@Musstavo](https://github.com/Musstavo) in [#11](https://github.com/NurAbir/Library-of-Yore/pull/11).
+
+### Changed
+- Version bumped to 2.5.0 everywhere (app, extension manifest, installer, README, manual and changelog).
 
 ## [2.4.0] - 2026-12-21
 

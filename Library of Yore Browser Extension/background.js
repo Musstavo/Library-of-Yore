@@ -10,7 +10,8 @@ const API = "http://127.0.0.1:7337";
 const TABS_KEY = "loy_tabs";
 const TAB_STATE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-const SUPPORTED_HOSTS = ["novelfire.net", "novelphoenix.com", "freewebnovel.com", "wuxiaworld.com", "flamecomics.xyz", "mangafire.to"];
+const SUPPORTED_HOSTS = ["novelfire.net", "novelphoenix.com", "freewebnovel.com", "wuxiaworld.com", "flamecomics.xyz", "mangafire.to",
+                         "mvlempyr.io", "novelhall.com"];
 
 // API helpers
 
@@ -122,7 +123,10 @@ async function updateBadge(tabId, chapter) {
   const opts = tabId === undefined || tabId === null ? {} : { tabId };
   try {
     if (chapter) {
-      await chrome.action.setBadgeText({ ...opts, text: String(chapter).slice(0, 4) });
+      // Numbered per book: the badge has room for the chapter only
+      const n = Number(chapter);
+      const text = n >= 1e9 ? String(Math.floor(n % 1e5)) : String(chapter);
+      await chrome.action.setBadgeText({ ...opts, text: text.slice(0, 4) });
       await chrome.action.setBadgeBackgroundColor({ ...opts, color: "#d4af37" });
     } else {
       await chrome.action.setBadgeText({ ...opts, text: "" });

@@ -80,18 +80,24 @@ def _is_distinctive_slug(slug: str) -> bool:
 
 def _series_key(url: str) -> Optional[str]:
     """A site's own stable series id found in a URL, for sites whose slug can
-    change while the id stays (MangaFire: /title/zl363-lagg was /manga/lag.zl363).
-    None for every other site, which are matched by path instead."""
-    if _domain(url) != "mangafire.to":
-        return None
-    from scrapers.mangafire import series_id   # imported here to keep this module light
-    return series_id(url)
+    change while the id stays (MangaFire: /title/zl363-lagg was /manga/lag.zl363;
+    NovelHall: /some-novel2022-1273/). None for every other site, which are
+    matched by path instead."""
+    # Imported here to keep this module light
+    if _domain(url) == "mangafire.to":
+        from scrapers.mangafire import series_id
+        return series_id(url)
+    if _domain(url) == "novelhall.com":
+        from scrapers.novelhall import series_id
+        number = series_id(url)
+        return "novelhall-" + number if number else None
+    return None
 
 
 def _find_by_url(novels, browser_url: str):
     """
     Match a browser chapter URL back to a stored novel. Same domain required.
-      0. Sites with a stable series id in the URL (MangaFire) match on that id,
+      0. Sites with a stable series id in the URL (MangaFire, NovelHall) match on that id,
          whichever URL format or slug either side uses.
       1. The stored novel page's path is a whole-segment prefix of the
          chapter URL's path (/book/shadow-slave -> /book/shadow-slave/chapter-5,
@@ -142,6 +148,14 @@ def _normalize_title(title: str) -> str:
     return re.sub(r"[^\w]+", " ", (title or "").lower()).strip()
 
 
+def is_site_name(title: str, url: str) -> bool:
+    """True if an entry is called like its own site ("MVLEMPYR"): the page's
+    logo was taken for the title. Such a name says nothing about the novel."""
+    from scrapers import get_scraper_for_url   # imported here to keep this module light
+    scraper = get_scraper_for_url(url or "")
+    return scraper is not None and re.sub(r"[^a-z0-9]", "", (title or "").lower()) == scraper.SOURCE_NAME
+
+
 def _find_by_title(novels, title: str, browser_domain: str = "", content_type: str = ""):
     """Title fallback, used only when the URL didn't match. Looks at titles
     only (before v2.0.2 it also searched author and notes), and when the
@@ -157,6 +171,7 @@ def _find_by_title(novels, title: str, browser_domain: str = "", content_type: s
         n for n in novels
         if (not browser_domain or not n.source_url or _domain(n.source_url) == browser_domain)
         and (content_type not in ("novel", "manga") or n.content_type == content_type)
+        and not is_site_name(n.title, n.source_url)
     ]
     exact = [n for n in pool if _normalize_title(n.title) == wanted]
     if len(exact) == 1:

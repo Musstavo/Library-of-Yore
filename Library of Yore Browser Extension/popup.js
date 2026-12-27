@@ -157,7 +157,7 @@ function render(state) {
 
   // Reading card
   readingTitle.textContent   = state.reading.novelTitle || "Unknown Novel";
-  readingChapter.textContent = `Ch ${state.reading.chapter}`;
+  readingChapter.textContent = chapterText(state.reading.chapter);
   readingSite.textContent    = state.reading.hostname || "";
 
   // Library card
@@ -171,7 +171,7 @@ function render(state) {
     libTitle.textContent    = novel.title;
     const storedCh  = novel.current_chapter;              // string, or null = not started
     const browserCh = String(state.reading.chapter);
-    libChapter.textContent  = storedCh === null || storedCh === undefined ? "Not started" : `Ch ${storedCh}`;
+    libChapter.textContent  = storedCh === null || storedCh === undefined ? "Not started" : chapterText(storedCh);
     libProgress.textContent = `${novel.percent_complete}%`;
 
     const byTitle = state.libraryMatch === "title";
@@ -181,18 +181,18 @@ function render(state) {
     if (newer) {
       syncState.textContent  = (storedCh === null || storedCh === undefined
           ? "Not started in your library"
-          : `Ahead of your library (Ch ${storedCh})`)
+          : `Ahead of your library (${chapterText(storedCh)})`)
         + (byTitle ? " - matched by title only: check it's the right entry" : "");
       syncState.className    = "sync-state";
       btnSync.disabled       = false;
-      btnSync.textContent    = `Sync to Ch ${browserCh}`;
+      btnSync.textContent    = `Sync to ${chapterText(browserCh)}`;
     } else if (same) {
       syncState.textContent  = "Up to date";
       syncState.className    = "sync-state sync-state--already";
       btnSync.disabled       = true;
       btnSync.textContent    = "Already synced";
     } else {
-      syncState.textContent  = `Library is ahead (Ch ${storedCh})`;
+      syncState.textContent  = `Library is ahead (${chapterText(storedCh)})`;
       syncState.className    = "sync-state sync-state--already";
       btnSync.disabled       = true;
       btnSync.textContent    = "Library is ahead";
@@ -203,6 +203,16 @@ function render(state) {
     libraryCard.style.borderLeftColor = "#333";
     resetAddButton(btnAdd, addState);
   }
+}
+
+/** "Ch 12", or "Book 3 Ch. 17" for a novel numbered per book: the app keeps
+ *  such a chapter as one large number (book_chapter in utils/chapters.py). */
+function chapterText(chapter) {
+  const [whole, part] = String(chapter).split(".");
+  const n = Number(whole);
+  if (!(n >= 1e9)) return `Ch ${chapter}`;
+  const kind = n >= 2e9 ? "Volume" : "Book";
+  return `${kind} ${Math.floor((n % 1e9) / 1e5)} Ch. ${n % 1e5}${part ? "." + part : ""}`;
 }
 
 // Series pages
@@ -224,7 +234,7 @@ async function renderSeries(series) {
     $("series-lib-title").textContent = found.novel.title;
     const storedCh = found.novel.current_chapter;
     $("series-lib-chapter").textContent =
-      storedCh === null || storedCh === undefined ? "Not started" : `Ch ${storedCh}`;
+      storedCh === null || storedCh === undefined ? "Not started" : chapterText(storedCh);
   } else {
     $("series-found").classList.add("hidden");
     $("series-not-found").classList.remove("hidden");
@@ -328,7 +338,7 @@ async function init() {
     // What the page says now wins over what the tab reported earlier: the tab
     // may have moved to another chapter, a series page or the home page
     state.reading = page.info
-      ? { ...page.info, url: page.url, hostname: new URL(page.url).hostname.replace(/^www\./, "") }
+      ? { ...page.info, url: page.info.url || page.url, hostname: new URL(page.url).hostname.replace(/^www\./, "") }
       : null;
   }
   if (state.reading && state.appOnline) {
@@ -369,11 +379,11 @@ btnSync.addEventListener("click", async () => {
 
   if (result?.ok) {
     syncState.className   = "sync-state sync-state--success";
-    syncState.textContent = `Synced to Ch ${state.reading.chapter}`;
+    syncState.textContent = `Synced to ${chapterText(state.reading.chapter)}`;
     btnSync.textContent   = "Already synced";
     btnSync.disabled      = true;
     // Refresh lib chapter display
-    libChapter.textContent = `Ch ${state.reading.chapter}`;
+    libChapter.textContent = chapterText(state.reading.chapter);
   } else {
     syncState.className   = "sync-state sync-state--error";
     syncState.textContent = `${result?.error || "Sync failed"}`;
